@@ -75,7 +75,7 @@ public sealed class KeyBlockerService : IDisposable
     private static extern IntPtr GetModuleHandle(string? lpModuleName);
 
     private readonly LowLevelKeyboardProc _proc;
-    private readonly object _lock = new();
+    private readonly Lock _lock = new();
     private HashSet<int> _blockedKeys = new(DefaultBlockedVirtualKeys);
     private IntPtr _hookId = IntPtr.Zero;
     private bool _disposed;

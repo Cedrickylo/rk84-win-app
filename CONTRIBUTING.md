@@ -4,7 +4,7 @@ Thank you for your interest in contributing to **RK84 Lighting**!
 
 ## Development Setup
 
-1. Install Windows 10/11 (x64) and the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
+1. Install Windows 10/11 (x64) and the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0).
 2. Clone the repository:
    ```powershell
    git clone https://github.com/Cedrickylo/rk84-win-app.git

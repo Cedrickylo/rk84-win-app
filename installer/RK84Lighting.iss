@@ -2,7 +2,7 @@
 ; Built with Inno Setup 6.6+ (WizardStyle=modern dynamic)
 
 #define MyAppName "RK84 Lighting"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "RK84 Lighting"
 #define MyAppExeName "RK84Lighting.exe"
 #define PublishDir "..\publish\win-x64"
@@ -64,13 +64,13 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: no
 var
   DownloadPage: TDownloadWizardPage;
 
-function IsDotNet8DesktopInstalled: Boolean;
+function IsDotNet11DesktopInstalled: Boolean;
 var
   FindRec: TFindRec;
   SearchPath: String;
 begin
   Result := False;
-  SearchPath := ExpandConstant('{commonpf64}\dotnet\shared\Microsoft.WindowsDesktop.App\8.*');
+  SearchPath := ExpandConstant('{commonpf64}\dotnet\shared\Microsoft.WindowsDesktop.App\11.*');
   if FindFirst(SearchPath, FindRec) then
   begin
     try
@@ -85,7 +85,7 @@ procedure InitializeWizard;
 begin
   DownloadPage := CreateDownloadPage(
     'Installing Prerequisite',
-    'Downloading Microsoft .NET 8 Desktop Runtime (x64)...',
+    'Downloading Microsoft .NET 11 Desktop Runtime (x64)...',
     nil);
 end;
 
@@ -95,18 +95,18 @@ var
   InstallerPath: String;
 begin
   Result := True;
-  if (CurPageID = wpReady) and (not IsDotNet8DesktopInstalled) then
+  if (CurPageID = wpReady) and (not IsDotNet11DesktopInstalled) then
   begin
     DownloadPage.Clear;
-    DownloadPage.Add('https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe', 'windowsdesktop-runtime-8-x64.exe', '');
+    DownloadPage.Add('https://aka.ms/dotnet/11.0/windowsdesktop-runtime-win-x64.exe', 'windowsdesktop-runtime-11-x64.exe', '');
     DownloadPage.Show;
     try
       try
         DownloadPage.Download;
-        InstallerPath := ExpandConstant('{tmp}\windowsdesktop-runtime-8-x64.exe');
+        InstallerPath := ExpandConstant('{tmp}\windowsdesktop-runtime-11-x64.exe');
         if not Exec(InstallerPath, '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
         begin
-          MsgBox('Failed to install Microsoft .NET 8 Desktop Runtime automatically. Please install it from https://dotnet.microsoft.com/download/dotnet/8.0.', mbError, MB_OK);
+          MsgBox('Failed to install Microsoft .NET 11 Desktop Runtime automatically. Please install it from https://dotnet.microsoft.com/download/dotnet/11.0.', mbError, MB_OK);
           Result := False;
         end;
       except

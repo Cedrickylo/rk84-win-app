@@ -44,7 +44,7 @@ public sealed partial class Rk84HidService
         [0x0059] = "RK84 RGB",
     };
 
-    private readonly object _ioLock = new();
+    private readonly Lock _ioLock = new();
 
     [GeneratedRegex(@"&col(\d+)", RegexOptions.IgnoreCase)]
     private static partial Regex ColRegex();

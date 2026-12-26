@@ -4,6 +4,16 @@ All notable changes to **RK84 Lighting** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-26
+
+### Changed
+- Migrated all projects (`RK84Lighting.Core`, `RK84Lighting.App`, `RK84Lighting.Tests`) from end-of-support .NET 8 to **.NET 11** (`net11.0-windows`).
+- Upgraded `Microsoft.Win32.SystemEvents` (`11.0.1`), `WPF-UI` (`4.3.0`), and `CommunityToolkit.Mvvm` (`8.4.2`).
+- Replaced reflection-based JSON serialization with compile-time `System.Text.Json` source generation (`AppStateJsonContext`).
+- Replaced `object` monitors with `.NET` native `System.Threading.Lock` in `Rk84HidService` and `KeyBlockerService`.
+- Enabled `.NET 11` WPF weak-event memory improvements (`Switch.System.Windows.EnableWeakEventMemoryImprovements`) and `TieredPGO`.
+- Updated the dark-mode installer (`RK84Lighting-Setup-1.2.0.exe`) to check and auto-install the `.NET 11 Desktop Runtime (x64)` if missing.
+
 ## [1.1.0] - 2026-12-26
 
 ### Added

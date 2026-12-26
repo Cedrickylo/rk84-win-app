@@ -10,7 +10,7 @@
       <img src="https://img.shields.io/github/v/release/Cedrickylo/rk84-win-app?style=flat-square&amp;label=Release&amp;color=0078D4" alt="Latest Release" />
     </a>
     <img src="https://img.shields.io/badge/Windows-11%20%2F%2010%20(x64)-0078D4?style=flat-square&amp;logo=windows11&amp;logoColor=white" alt="Windows 11 x64" />
-    <img src="https://img.shields.io/badge/.NET-8.0%20WPF-512BD4?style=flat-square&amp;logo=dotnet&amp;logoColor=white" alt=".NET 8 WPF" />
+    <img src="https://img.shields.io/badge/.NET-11.0%20WPF-512BD4?style=flat-square&amp;logo=dotnet&amp;logoColor=white" alt=".NET 11 WPF" />
     <img src="https://img.shields.io/badge/HID-Driverless%20User--Mode-10893E?style=flat-square" alt="Driverless HID" />
     <a href="LICENSE">
       <img src="https://img.shields.io/github/license/Cedrickylo/rk84-win-app?style=flat-square&amp;color=333333" alt="MIT License" />
@@ -59,7 +59,7 @@
 ### Recommended: Windows Installer (No Command Line Required)
 1. Download the latest **`RK84Lighting-Setup-*.exe`** from [**GitHub Releases**](https://github.com/Cedrickylo/rk84-win-app/releases/latest).
 2. Double-click the installer—it automatically matches Windows 11 Dark/Light mode and installs per-user into `%LocalAppData%\Programs\RK84Lighting` with **no UAC admin prompt**.
-3. If your PC doesn't already have the shared Microsoft `.NET 8 Desktop Runtime (x64)`, the installer downloads and installs it automatically.
+3. If your PC doesn't already have the shared Microsoft `.NET 11 Desktop Runtime (x64)`, the installer downloads and installs it automatically.
 
 ### Clean Zero-Residue Uninstall
 Uninstall anytime from **Windows Settings → Apps → Installed apps → RK84 Lighting → Uninstall**. The dark-mode uninstaller closes running instances and removes all shortcuts, startup/uninstall registry entries, `%AppData%\RK84Lighting`, and the installation folder—leaving **zero residue**.
@@ -88,7 +88,7 @@ Uninstall anytime from **Windows Settings → Apps → Installed apps → RK84 L
 
 ### Prerequisites
 - Windows 10 or Windows 11 (x64)
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (`winget install Microsoft.DotNet.SDK.8`)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (`winget install Microsoft.DotNet.SDK.11`)
 - *(Optional, for building the installer)* [Inno Setup 6.6+](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`)
 
 ### Build, Test & Run
@@ -102,15 +102,15 @@ dotnet build RK84Lighting.sln -c Release
 dotnet test RK84Lighting.sln -c Release
 
 # Launch the app
-.\src\RK84Lighting.App\bin\Release\net8.0-windows\RK84Lighting.exe
+.\src\RK84Lighting.App\bin\Release\net11.0-windows\RK84Lighting.exe
 ```
 
 ### Build the Windows Installer
 ```powershell
-# Compact single-file installer (~4 MB installer, ~6.8 MB installed; auto-fetches .NET 8 Desktop Runtime if missing)
+# Compact single-file installer (~4 MB installer, ~6.8 MB installed; auto-fetches .NET 11 Desktop Runtime if missing)
 .\scripts\build-installer.ps1
 
-# Optional: offline self-contained installer (bundles the .NET 8 runtime inside the installer)
+# Optional: offline self-contained installer (bundles the .NET 11 runtime inside the installer)
 .\scripts\build-installer.ps1 -SelfContained
 ```
 

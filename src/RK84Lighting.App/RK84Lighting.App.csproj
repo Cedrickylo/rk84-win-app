@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
@@ -9,15 +9,16 @@
     <RootNamespace>RK84Lighting.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>RK84 Lighting</Product>
     <Description>Native Windows 11 lighting control and Dynamic Lighting sync for Royal Kludge RK84 keyboards</Description>
 
-    <!-- Lean storage & low-RAM Workstation GC settings -->
+    <!-- .NET 11 performance, lean storage & low-RAM Workstation GC settings -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
+    <TieredPGO>true</TieredPGO>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
@@ -26,8 +27,13 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
-    <PackageReference Include="WPF-UI" Version="4.2.0" />
+    <!-- Leverages .NET 11's fixed WeakEventTable memory reclamation for lazily mounted/unmounted WPF views -->
+    <RuntimeHostConfigurationOption Include="Switch.System.Windows.EnableWeakEventMemoryImprovements" Value="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="WPF-UI" Version="4.3.0" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\app.ico" />

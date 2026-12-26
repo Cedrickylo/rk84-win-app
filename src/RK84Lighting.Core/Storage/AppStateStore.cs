@@ -100,16 +100,15 @@ public sealed class AppStateDocument
     public List<SavedLightingProfile> Profiles { get; set; } = new();
 }
 
+[JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true)]
+[JsonSerializable(typeof(AppStateDocument))]
+[JsonSerializable(typeof(SavedLightingProfile))]
+internal sealed partial class AppStateJsonContext : JsonSerializerContext;
+
 public sealed class AppStateStore
 {
     private const string RunRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValueName = "RK84Lighting";
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
 
     public string FilePath { get; }
 
@@ -135,7 +134,7 @@ public sealed class AppStateStore
             if (File.Exists(FilePath))
             {
                 var json = File.ReadAllText(FilePath);
-                var doc = JsonSerializer.Deserialize<AppStateDocument>(json, JsonOptions);
+                var doc = JsonSerializer.Deserialize(json, AppStateJsonContext.Default.AppStateDocument);
                 if (doc is not null)
                 {
                     doc.ActiveState ??= new Rk84LightingState();
@@ -190,20 +189,20 @@ public sealed class AppStateStore
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
-        var json = JsonSerializer.Serialize(doc, JsonOptions);
+        var json = JsonSerializer.Serialize(doc, AppStateJsonContext.Default.AppStateDocument);
         File.WriteAllText(FilePath, json);
     }
 
     public static void ExportProfileToFile(SavedLightingProfile profile, string targetFilePath)
     {
-        var json = JsonSerializer.Serialize(profile, JsonOptions);
+        var json = JsonSerializer.Serialize(profile, AppStateJsonContext.Default.SavedLightingProfile);
         File.WriteAllText(targetFilePath, json);
     }
 
     public static SavedLightingProfile? ImportProfileFromFile(string sourceFilePath)
     {
         var json = File.ReadAllText(sourceFilePath);
-        var imported = JsonSerializer.Deserialize<SavedLightingProfile>(json, JsonOptions);
+        var imported = JsonSerializer.Deserialize(json, AppStateJsonContext.Default.SavedLightingProfile);
         if (imported is null || imported.State is null)
             return null;
 

@@ -36,7 +36,7 @@ body:
     id: environment
     attributes:
       label: Windows Version & App Version
-      placeholder: "Windows 11 24H2 / RK84 Lighting v1.1.0"
+      placeholder: "Windows 11 24H2 / RK84 Lighting v1.2.0"
     validations:
       required: true
 

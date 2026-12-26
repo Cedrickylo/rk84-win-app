@@ -1,0 +1,19 @@
+name: Feature Request / Keyboard PID Support
+description: Suggest a new feature or request support for another RK84 hardware revision
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to see added?
+      description: Describe the feature, workflow improvement, or RK84 revision you want supported.
+    validations:
+      required: true
+
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware Details (if requesting new keyboard PID support)
+      description: Paste the VID:PID, Collection tag, and Feature Report length from Settings → HID device inspector & logs.
+      placeholder: "Optional — e.g. 258A:010D, COL05, Feat=65B"

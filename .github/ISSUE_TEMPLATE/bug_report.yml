@@ -1,0 +1,48 @@
+name: Bug Report
+description: Report a bug, crash, UI glitch, or RK84 HID communication issue
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open RK84 Lighting
+        2. Go to '...'
+        3. Toggle '...'
+        4. Observe '...'
+    validations:
+      required: true
+
+  - type: input
+    id: keyboard
+    attributes:
+      label: RK84 Model & USB VID:PID
+      description: Found in Settings → HID device inspector & logs (e.g. RK84N RGB, 258A:00C8, COL05)
+      placeholder: "RK84N RGB (258A:00C8)"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Windows Version & App Version
+      placeholder: "Windows 11 24H2 / RK84 Lighting v1.1.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Recent Activity Log or Crash Log
+      description: Paste any relevant lines from Settings → Recent activity or %AppData%\RK84Lighting\crash.log (optional).
+      render: text

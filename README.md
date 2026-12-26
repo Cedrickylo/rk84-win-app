@@ -1,59 +1,72 @@
-# RK84 Lighting
+<div align="center">
+  <img src="assets/logo.png" alt="RK84 Lighting logo" width="96" height="96" />
+  <h1>RK84 Lighting</h1>
+  <p>
+    A lightweight, native <strong>Windows 11 Fluent / Mica</strong> lighting and utility app for the <strong>Royal Kludge RK84</strong> mechanical keyboard — with real-time Windows 11 Dynamic Lighting &amp; Accent sync, an 84-key Per-Key Studio, toggleable Key Blocker, and ultra-low-power standby.
+  </p>
 
-![Windows 11](https://img.shields.io/badge/Windows-11%20(x64)-0078D4?style=flat-square&logo=windows11)
-![.NET 8](https://img.shields.io/badge/.NET-8.0%20WPF-512BD4?style=flat-square&logo=dotnet)
-![Driverless HID](https://img.shields.io/badge/HID-User--Mode%20Only-10893E?style=flat-square)
-![License](https://img.shields.io/badge/License-MIT-333333?style=flat-square)
+  <p>
+    <a href="https://github.com/Cedrickylo/rk84-win-app/releases/latest">
+      <img src="https://img.shields.io/github/v/release/Cedrickylo/rk84-win-app?style=flat-square&amp;label=Release&amp;color=0078D4" alt="Latest Release" />
+    </a>
+    <img src="https://img.shields.io/badge/Windows-11%20%2F%2010%20(x64)-0078D4?style=flat-square&amp;logo=windows11&amp;logoColor=white" alt="Windows 11 x64" />
+    <img src="https://img.shields.io/badge/.NET-8.0%20WPF-512BD4?style=flat-square&amp;logo=dotnet&amp;logoColor=white" alt=".NET 8 WPF" />
+    <img src="https://img.shields.io/badge/HID-Driverless%20User--Mode-10893E?style=flat-square" alt="Driverless HID" />
+    <a href="LICENSE">
+      <img src="https://img.shields.io/github/license/Cedrickylo/rk84-win-app?style=flat-square&amp;color=333333" alt="MIT License" />
+    </a>
+  </p>
 
-A lightweight, native **Windows 11 Fluent / Mica** lighting utility for the **Royal Kludge RK84** mechanical keyboard. Built as a clean, fast replacement for the stock RK software—with real-time **Windows 11 Dynamic Lighting & Accent Color sync**, an interactive **84-key Per-Key Studio**, visual **Caps Lock / Scroll Lock key LED indicators**, and **smart desktop automations**—without installing any custom kernel drivers.
+  <p>
+    <a href="#features">Features</a> •
+    <a href="#installation">Installation</a> •
+    <a href="#supported-hardware">Supported Hardware</a> •
+    <a href="#building-from-source">Build from Source</a> •
+    <a href="#troubleshooting">Troubleshooting</a>
+  </p>
+</div>
 
 ---
 
-## Highlights
+## Features
 
-### Native Windows 11 Experience
-- **True Windows 11 Mica & Fluent Design:** Matches Windows 11 Settings with automatic Light/Dark theme switching, native Windows accent integration, left-edge animated sidebar indicator pill, inertial smooth scrolling, and subtle page entrance transitions.
-- **Native Dark/Light System Tray:** Minimize to tray to keep sync and automations running quietly in the background, with a native Fluent context menu for instant power, Windows Sync, and brightness control.
-- **Live Home Dashboard:** Real-time 84-key rendered deck preview mirroring your active lighting mode, brightness, and live Caps Lock / Scroll Lock indicator states.
+### Native Windows 11 Interface & Tray
+- **True Windows 11 Mica & Fluent Design:** Follows your Windows 11 Light/Dark theme and accent color automatically, with a native left-edge animated sidebar pill, inertial smooth scrolling, and subtle page entrance transitions.
+- **Native Win32 Dark/Light System Tray:** Genuine Windows 11 dark-mode right-click menu anchored directly to the tray icon with native cascading submenus and dynamic connected/disconnected icon badges.
+- **Live Home Dashboard:** Real-time 84-key deck preview reflecting your current mode, brightness, Caps/Scroll Lock indicators, and Key Blocker status.
+- **Ultra-Lightweight Footprint:** ~4 MB installer, ~6.8 MB single-file installed footprint, ~6–11 MB tray RAM, and automatic **Windows 11 EcoQoS (Efficiency Mode)** standby with zero timer wakeups whenever the keyboard is unplugged.
 
 ### Full RK84 Hardware Control
 - **21 Built-In Hardware Effects:** Steady, Breathing, Custom Per-Key, Neon Stream, Sine Wave, Neon Cycle, Ambilight, Streamer, Stars Twinkle, Rainbow Roulette, Ripples Shining, and more—with 5-level brightness, 5-level speed, color picker, rainbow toggle, and onboard sleep timeout.
-- **Interactive 84-Key Per-Key Studio:** Click or drag-paint across the exact RK84N 84-key ANSI matrix with Paint, Erase, Eyedropper, and one-click zone fills (All, WASD, Arrows, Function row, Modifiers).
-- **Flash-Safe Live Preview + Onboard Persistence:** Live preview streams through the keyboard's transient `0x06` buffer while you paint; clicking **Save to keyboard** writes the persistent `0x03` 8-packet sequence to onboard memory so your layout stays active even after unplugging for **2.4GHz or Bluetooth** use.
+- **Interactive 84-Key Per-Key Studio:** Click or drag-paint across the exact RK84N 84-key ANSI layout with Paint, Erase, Eyedropper, and one-click zone fills (`All`, `WASD`, `Arrows`, `Function row`, `Modifiers`).
+- **Flash-Safe Live Preview + Onboard Memory Save:** Live preview uses the keyboard's transient `0x06` buffer while painting; clicking **Save to keyboard** writes the persistent 8-packet `0x03` layout so it remains active unplugged on **2.4GHz and Bluetooth**.
 
-### Driverless Windows 11 Dynamic Lighting Integration
-Windows 11's built-in Dynamic Lighting Settings only lists hardware that implements USB-IF HID LampArray in firmware (or uses a WHQL-signed Virtual HID driver). Rather than requiring an unsigned driver, **RK84 Lighting** runs 100% in user mode:
-- **Zero-CPU Registry & Accent Watcher:** Listens to `HKCU\Software\Microsoft\Lighting` (enable/disable, effect type, brightness, speed, primary color, system accent toggle) and Windows DWM Accent Color via `RegNotifyChangeKeyValue`, translating changes directly into RK84 HID Feature Reports.
-- **Lock & Sleep Awareness:** Automatically turns LEDs **off (0%)** or lowers them to a **reduced brightness (20% / 40%)** on Windows Lock (`Win+L`), turns LEDs off on Sleep, and restores your lighting on Unlock/Wake.
+### Driverless Windows 11 Dynamic Lighting Sync
+- **Zero-Driver Integration:** Watches `HKCU\Software\Microsoft\Lighting` (Windows Dynamic Lighting) and Windows DWM System Accent Color using zero-CPU Win32 registry notifications (`RegNotifyChangeKeyValue`) and updates the RK84 directly over standard user-mode USB HID (`hid.dll`).
+- **Lock & Sleep Awareness:** Automatically dims to **0% (Off)**, **20% (Dim)**, or **40% (Low)** when Windows locks (`Win+L`), turns off on Sleep, and restores lighting on Unlock/Wake.
 
 ### Smart Indicators & Automations
-- **Toggleable Key Blocker (`Ctrl + Alt + F10`):** Block accidental presses on selected keys (defaults to `Home`, `End`, `PgUp`, and `PgDn` on the RK84's right column) with a single combo or from the tray menu—without affecting hardware `Fn + key` firmware shortcuts.
-- **Caps Lock & Scroll Lock Visual LEDs:** Separate toggles and custom colors to light up a chosen RGB key (`Tab` for Caps Lock, `Pause` for Scroll Lock by default) whenever toggled on.
-- **Per-App Auto-Profiles:** Automatically switch to a saved lighting profile when launching a chosen app or game (e.g. `cs2`, `Code`, `VALORANT-Win64-Shipping`) and restore cleanly when switching away.
-- **Idle Auto-Dim:** Dim or turn off LEDs after configurable PC inactivity (`1–60` minutes) and wake instantaneously on input.
-- **Night Schedule:** Lower maximum brightness or switch to a calm profile automatically during scheduled night hours.
-- **Global Keyboard Shortcuts:** Native Win32 hotkeys (`Ctrl+Alt+F12` toggle LEDs, `Ctrl+Alt+PgUp/PgDn` brightness, `Ctrl+Alt+F11` cycle profiles).
-- **Profile Backup & Sharing:** Export and import presets and custom 84-key layouts as portable `.json` files.
+- **Toggleable Key Blocker (`Ctrl + Alt + F10`):** Block accidental presses on selected keys (`Home`, `End`, `PgUp`, and `PgDn` by default, customizable to include `Del`, `PrtSc`, `Pause`, `Insert`, `Win`, `Caps`) without affecting hardware `Fn + key` firmware shortcuts. Works across Wired, 2.4GHz, and Bluetooth.
+- **Zero-Flicker Caps Lock & Scroll Lock Indicators:** Independent toggles and custom colors to light up a chosen RGB key (`Tab` for Caps Lock, `Pause` for Scroll Lock by default) with continuous double-buffered framing on Steady/Custom modes.
+- **Per-App Auto-Profiles:** Automatically switch to a saved lighting profile when launching a chosen app or game (e.g., `Code`, `cs2`, `VALORANT-Win64-Shipping`) and restore when switching away.
+- **Idle Auto-Dim & Night Schedule:** Lower brightness after configurable PC inactivity (`1–60` min) or during scheduled night hours.
+- **Global Shortcuts & Profile Sharing:** Native Win32 hotkeys (`Ctrl+Alt+F12` toggle LEDs, `Ctrl+Alt+PgUp/PgDn` brightness, `Ctrl+Alt+F11` cycle profiles, `Ctrl+Alt+F10` key blocker) and `.json` profile export/import.
 
 ---
 
 ## Installation
 
-### Option 1 — Windows Installer (Recommended, No CMD Required)
-1. Download **`RK84Lighting-Setup-1.1.0.exe`** from the Releases page (or build it locally via `scripts/build-installer.ps1`).
-2. Double-click the installer—it automatically matches Windows 11 Dark/Light mode and installs per-user into `%LocalAppData%\Programs\RK84Lighting` with **no administrator prompt required**.
-3. Launch **RK84 Lighting** from the Start Menu or Desktop shortcut.
+### Recommended: Windows Installer (No Command Line Required)
+1. Download the latest **`RK84Lighting-Setup-*.exe`** from [**GitHub Releases**](https://github.com/Cedrickylo/rk84-win-app/releases/latest).
+2. Double-click the installer—it automatically matches Windows 11 Dark/Light mode and installs per-user into `%LocalAppData%\Programs\RK84Lighting` with **no UAC admin prompt**.
+3. If your PC doesn't already have the shared Microsoft `.NET 8 Desktop Runtime (x64)`, the installer downloads and installs it automatically.
 
 ### Clean Zero-Residue Uninstall
-Open **Windows Settings → Apps → Installed apps → RK84 Lighting → Uninstall**. The dark-mode uninstaller automatically:
-- Closes any running instance of RK84 Lighting
-- Removes Start Menu and Desktop shortcuts
-- Removes startup and uninstall registry entries
-- Deletes all user profiles, configuration, logs (`%AppData%\RK84Lighting`), and the installation directory—leaving **zero files or registry residue**.
+Uninstall anytime from **Windows Settings → Apps → Installed apps → RK84 Lighting → Uninstall**. The dark-mode uninstaller closes running instances and removes all shortcuts, startup/uninstall registry entries, `%AppData%\RK84Lighting`, and the installation folder—leaving **zero residue**.
 
 ---
 
-## Supported Hardware & Connection Modes
+## Supported Hardware
 
 | Model | USB VID:PID | Control Interface | Status |
 | :--- | :---: | :---: | :--- |
@@ -63,62 +76,60 @@ Open **Windows Settings → Apps → Installed apps → RK84 Lighting → Uninst
 | **RK84 RGB ISO** | `258A:00F4` | 65-byte Feature Report `0x0A` | Supported |
 | **RK84 RGB** | `258A:0059` | 65-byte Feature Report `0x0A` | Fallback |
 
-> **Wired vs. 2.4GHz / Bluetooth:** Royal Kludge's proprietary configuration HID endpoint is exposed over **USB-C wired mode**. Bluetooth (and typically the 2.4GHz receiver) only forwards standard keystrokes. Any preset or per-key layout saved while connected over USB-C is stored in the keyboard's onboard memory and remains active when you unplug and switch to 2.4GHz or Bluetooth. You can inspect all connected `VID_258A` HID interfaces anytime under **Settings → HID device inspector & logs**.
+> [!NOTE]
+> **Wired vs. 2.4GHz / Bluetooth:** Royal Kludge exposes the proprietary HID lighting configuration endpoint over **USB-C wired mode**. Any hardware preset or per-key layout saved while connected over USB-C is stored in onboard memory and remains active when unplugged on 2.4GHz or Bluetooth. When unplugged, **RK84 Lighting** switches its tray icon to an offline badge and enters **Windows 11 EcoQoS standby** while keeping the `Ctrl + Alt + F10` Key Blocker active.
+
+> [!TIP]
+> On the RK84N, the physical **Caps Lock** key's own LED is hardwired in firmware as a white-only status indicator. In **Automation → Caps Lock LED indicator**, you can assign any other RGB key (defaults to `Tab`) to display your chosen custom color when Caps Lock is active.
 
 ---
 
 ## Building from Source
 
 ### Prerequisites
-- Windows 10/11 (x64)
+- Windows 10 or Windows 11 (x64)
 - [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (`winget install Microsoft.DotNet.SDK.8`)
-- *(Optional, to build the GUI installer)* [Inno Setup 6.6+](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`)
+- *(Optional, for building the installer)* [Inno Setup 6.6+](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`)
 
-### Build & Run
+### Build, Test & Run
 ```powershell
-# Build Release
-dotnet build RK84Lighting.sln -c Release
+# Clone the repository
+git clone https://github.com/Cedrickylo/rk84-win-app.git
+cd rk84-win-app
 
-# Run Unit Tests
+# Build Release & run unit tests
+dotnet build RK84Lighting.sln -c Release
 dotnet test RK84Lighting.sln -c Release
 
-# Launch App
+# Launch the app
 .\src\RK84Lighting.App\bin\Release\net8.0-windows\RK84Lighting.exe
 ```
 
-### Build the Standalone Windows Installer
+### Build the Windows Installer
 ```powershell
-# Default: compact single-file build (~4.4 MB installer, ~8.6 MB installed; auto-downloads .NET 8 Desktop Runtime if missing)
+# Compact single-file installer (~4 MB installer, ~6.8 MB installed; auto-fetches .NET 8 Desktop Runtime if missing)
 .\scripts\build-installer.ps1
 
-# Optional: offline self-contained bundle (includes .NET 8 runtime inside the installer)
+# Optional: offline self-contained installer (bundles the .NET 8 runtime inside the installer)
 .\scripts\build-installer.ps1 -SelfContained
 ```
 
 ---
 
-## Architecture
+## Project Structure
 
 ```text
-rk84-software/
+.
 ├── RK84Lighting.sln
+├── assets/
+│   └── logo.png                      # App logo for README and documentation
 ├── installer/
 │   └── RK84Lighting.iss              # Inno Setup 6.6+ dark/light installer & zero-residue uninstaller
 ├── scripts/
-│   └── build-installer.ps1           # One-step test, win-x64 publish, and installer compiler
+│   └── build-installer.ps1           # Automated test, publish, and installer build pipeline
 └── src/
-    ├── RK84Lighting.Core/            # Pure C# HID protocol, 84-key map, Windows sync & automations
-    │   ├── Automation/               # Lock key, idle time, foreground app, night schedule, hotkeys
-    │   ├── Hid/                      # Win32 hid.dll P/Invoke, device discovery, 65-byte report builder
-    │   ├── Layout/                   # Verified 84-key ANSI matrix coordinates & bIndex table
-    │   ├── Models/                   # RgbColor, 21 hardware lighting modes, lighting state
-    │   ├── Storage/                  # Local JSON state, profiles & .json export/import
-    │   └── WindowsSync/              # HKCU\Software\Microsoft\Lighting & DWM accent watcher
-    ├── RK84Lighting.App/             # Native Windows 11 WPF + WPF-UI Mica desktop application
-    │   ├── Assets/app.ico            # Multi-resolution (16–256px) app & installer icon
-    │   ├── Controls/                 # KeyboardCanvasControl & SmoothScrollBehavior
-    │   ├── ViewModels/               # MainViewModel & KeyCapViewModel (CommunityToolkit.Mvvm)
-    │   └── Views/                    # Home, Lighting, Per-Key Studio, Windows Sync, Automation, Profiles, Settings
+    ├── RK84Lighting.Core/            # User-mode HID protocol, 84-key map, Windows sync & automations
+    ├── RK84Lighting.App/             # Native Windows 11 WPF + WPF-UI Mica desktop app & Win32 tray
     └── RK84Lighting.Tests/           # xUnit tests for HID reports, keymap, color math & automations
 ```
 
@@ -126,18 +137,43 @@ rk84-software/
 
 ## Troubleshooting
 
-- **Keyboard shows "Disconnected / Wireless":** Ensure the keyboard is plugged in via USB-C and its bottom power switch is set to Wired/Off (or wired data mode), then click the refresh button or check **Settings → HID device inspector & logs**.
-- **Windows Dynamic Lighting changes aren't syncing:** Confirm **Windows Sync → Enable Windows Sync** is toggled on and check that **Windows Settings → Personalization → Dynamic Lighting → Use Dynamic Lighting on my devices** is enabled.
-- **Caps Lock / Scroll Lock indicator disappears after unplugging:** Live key-lock indicators use the RK84's flash-safe transient buffer over USB-C so they never wear out onboard flash memory; normal saved lighting resumes seamlessly when unplugged.
+<details>
+<summary><strong>Keyboard shows "Not connected (Standby)" while plugged in</strong></summary>
+
+1. Verify your RK84 is connected directly via USB-C and its bottom power switch is set to **Wired / Off** mode (not BT/2.4G).
+2. Open **Settings → HID device inspector & logs → Rescan** to see every detected `VID_258A` interface.
+3. If your RK84 revision uses a different PID, please open a [Hardware / Feature Request](https://github.com/Cedrickylo/rk84-win-app/issues/new/choose) with the VID:PID shown in the inspector.
+</details>
+
+<details>
+<summary><strong>Windows Dynamic Lighting changes are not syncing</strong></summary>
+
+1. Open **Windows Sync** in the app and confirm **Enable Windows Sync** is toggled on.
+2. Click **Windows Settings** and verify **Use Dynamic Lighting on my devices** is enabled in Windows 11.
+</details>
+
+<details>
+<summary><strong>Why does the app use ~120–180 MB RAM while the window is open?</strong></summary>
+
+Hardware-accelerated WPF + Windows 11 Mica rendering allocates GPU/DWM composition surfaces while the UI window is open (similar to Windows 11 Settings itself). As soon as you close the window to the system tray, the visual tree is unmounted and working-set memory drops to **~6–12 MB**.
+</details>
 
 ---
 
-## Credits & Protocol References
+## Contributing & Community
 
-Protocol packet structures and RK84N (`0x258A:0x00C8`) key matrix indices were derived from the open-source Royal Kludge reverse-engineering community:
-- [omeryagmurlu/rk84-rgb-control](https://github.com/omeryagmurlu/rk84-rgb-control) — RK84 HID report documentation and transient live buffer (`0x06`)
-- [rnayabed/rangoli](https://github.com/rnayabed/rangoli) — Royal Kludge PID matrix configs (`c8.json`), hardware mode IDs, and Windows HID collection mapping
+Contributions, bug reports, and new RK84 PID mappings are welcome! Please read:
+- [Contributing Guide](CONTRIBUTING.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Security Policy](SECURITY.md)
+- [Changelog](CHANGELOG.md)
+
+## Credits
+
+RK84 HID report structures and `0x258A:0x00C8` matrix indices were built upon research from the open-source Royal Kludge community:
+- [omeryagmurlu/rk84-rgb-control](https://github.com/omeryagmurlu/rk84-rgb-control)
+- [rnayabed/rangoli](https://github.com/rnayabed/rangoli)
 
 ## License
 
-MIT License.
+Licensed under the [MIT License](LICENSE).

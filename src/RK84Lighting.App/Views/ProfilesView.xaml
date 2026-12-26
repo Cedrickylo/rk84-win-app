@@ -10,7 +10,7 @@
             </Grid.ColumnDefinitions>
             <StackPanel Margin="0,0,16,0">
                 <TextBlock Text="Profiles" FontSize="26" FontWeight="SemiBold" />
-                <TextBlock Text="Save, apply, back up, and share RK84 lighting presets and per-key layouts" FontSize="12.5" Opacity="0.68" Margin="0,4,0,0" TextWrapping="Wrap" />
+                <TextBlock Text="Save, edit, apply, back up, and share RK84 lighting presets and per-key layouts" FontSize="12.5" Opacity="0.68" Margin="0,4,0,0" TextWrapping="Wrap" />
             </StackPanel>
             <ui:Button Grid.Column="1"
                        Icon="{ui:SymbolIcon ArrowImport20}"
@@ -19,10 +19,149 @@
                        VerticalAlignment="Center" />
         </Grid>
 
-        <!-- Save Current Profile Card -->
+        <!-- Edit Existing Profile Card (visible while editing) -->
         <Border Padding="16"
                 CornerRadius="8"
                 Margin="0,0,0,16"
+                Visibility="{Binding IsEditingProfile, Converter={StaticResource BoolToVis}}"
+                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource SystemAccentColorSecondaryBrush}"
+                BorderThickness="1">
+            <StackPanel>
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Edit profile" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <ui:Button Grid.Column="1"
+                               Icon="{ui:SymbolIcon Camera20}"
+                               Content="Capture current lighting"
+                               ToolTip="Copy your current active mode, color, brightness, and per-key colors into this profile"
+                               Command="{Binding CaptureCurrentIntoEditedProfileCommand}" />
+                </Grid>
+
+                <!-- Name & Description -->
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="3*" />
+                    </Grid.ColumnDefinitions>
+                    <ui:TextBox Grid.Column="0"
+                                Text="{Binding EditProfileName, UpdateSourceTrigger=PropertyChanged}"
+                                PlaceholderText="Profile name" />
+                    <ui:TextBox Grid.Column="2"
+                                Text="{Binding EditProfileDescription, UpdateSourceTrigger=PropertyChanged}"
+                                PlaceholderText="Optional note" />
+                </Grid>
+
+                <!-- Mode & Brightness -->
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="Effect mode" FontSize="12" Opacity="0.72" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding Modes}"
+                                  SelectedItem="{Binding EditProfileMode}"
+                                  DisplayMemberPath="Name" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2">
+                        <Grid Margin="0,0,0,4">
+                            <TextBlock Text="Brightness" FontSize="12" Opacity="0.72" />
+                            <TextBlock Text="{Binding EditProfileBrightnessDisplay}" FontSize="12" FontFamily="Consolas" HorizontalAlignment="Right" />
+                        </Grid>
+                        <Slider Minimum="0" Maximum="5" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding EditProfileBrightness}" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Speed & Rainbow -->
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <Grid Margin="0,0,0,4">
+                            <TextBlock Text="Animation speed" FontSize="12" Opacity="0.72" />
+                            <TextBlock Text="{Binding EditProfileSpeed, StringFormat={}{0} / 5}" FontSize="12" FontFamily="Consolas" HorizontalAlignment="Right" />
+                        </Grid>
+                        <Slider Minimum="1" Maximum="5" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding EditProfileSpeed}" />
+                    </StackPanel>
+
+                    <Grid Grid.Column="2" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Rainbow cycle" FontSize="13" VerticalAlignment="Center" Margin="0,0,12,0" TextWrapping="Wrap" />
+                        <ui:ToggleSwitch Grid.Column="1" IsChecked="{Binding EditProfileRainbow}" />
+                    </Grid>
+                </Grid>
+
+                <!-- Color Hex & Swatches -->
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0"
+                            Width="28"
+                            Height="28"
+                            CornerRadius="6"
+                            Margin="0,0,12,0"
+                            BorderBrush="{DynamicResource ControlElevationBorderBrush}"
+                            BorderThickness="1"
+                            Background="{Binding EditProfileColorHex, Converter={StaticResource HexToBrush}}" />
+                    <TextBlock Grid.Column="1" Text="Solid / accent color" FontSize="13" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <ui:TextBox Grid.Column="2" Width="100" Text="{Binding EditProfileColorHex, UpdateSourceTrigger=PropertyChanged}" />
+                </Grid>
+
+                <ItemsControl ItemsSource="{Binding CuratedPaletteHex}" Margin="0,0,0,12">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Margin="0,0,8,8" Padding="0" Width="24" Height="24" Cursor="Hand" ToolTip="{Binding}"
+                                    Command="{Binding DataContext.SelectEditProfileSwatchCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    CommandParameter="{Binding}">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border CornerRadius="5" Background="{Binding Converter={StaticResource HexToBrush}}" BorderBrush="#44FFFFFF" BorderThickness="1" />
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <ui:Button Content="Cancel"
+                               Appearance="Secondary"
+                               Command="{Binding CancelEditProfileCommand}"
+                               Margin="0,0,8,0" />
+                    <ui:Button Content="Save changes"
+                               Appearance="Primary"
+                               Icon="{ui:SymbolIcon Save20}"
+                               Command="{Binding SaveEditedProfileCommand}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Save Current Profile Card (hidden while editing) -->
+        <Border Padding="16"
+                CornerRadius="8"
+                Margin="0,0,0,16"
+                Visibility="{Binding IsEditingProfile, Converter={StaticResource InvBoolToVis}}"
                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1">
@@ -94,6 +233,11 @@
                                 <ui:Button Content="Apply"
                                            Appearance="Primary"
                                            Command="{Binding DataContext.ApplyProfileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                           CommandParameter="{Binding}"
+                                           Margin="0,0,8,0" />
+                                <ui:Button Icon="{ui:SymbolIcon Edit20}"
+                                           ToolTip="Edit profile"
+                                           Command="{Binding DataContext.BeginEditProfileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                            CommandParameter="{Binding}"
                                            Margin="0,0,8,0" />
                                 <ui:Button Icon="{ui:SymbolIcon ArrowExportUp20}"

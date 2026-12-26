@@ -216,6 +216,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _newProfileName = string.Empty;
     [ObservableProperty] private string _newProfileDescription = string.Empty;
 
+    // --- Profile Editing ---
+    private SavedLightingProfile? _editingTargetProfile;
+    private Dictionary<int, RgbColor> _editingPerKeyColors = new();
+    [ObservableProperty] private bool _isEditingProfile;
+    [ObservableProperty] private string _editProfileName = string.Empty;
+    [ObservableProperty] private string _editProfileDescription = string.Empty;
+    [ObservableProperty] private Rk84ModeInfo _editProfileMode = Rk84Protocol.AllModes[0];
+    [ObservableProperty] private int _editProfileBrightness = 5;
+    [ObservableProperty] private int _editProfileSpeed = 3;
+    [ObservableProperty] private bool _editProfileRainbow;
+    [ObservableProperty] private string _editProfileColorHex = "#0078D4";
+    public string EditProfileBrightnessDisplay => $"{EditProfileBrightness * 20}%";
+
     // --- Preferences ---
     [ObservableProperty] private bool _startWithWindows;
     [ObservableProperty] private bool _startMinimizedToTray;
@@ -1595,10 +1608,101 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void DeleteProfile(SavedLightingProfile? profile)
     {
         if (profile is null) return;
+        if (ReferenceEquals(_editingTargetProfile, profile))
+            CancelEditProfile();
         Profiles.Remove(profile);
         _document.Profiles = Profiles.ToList();
         _store.Save(_document);
         Log($"Deleted profile '{profile.Name}'");
+    }
+
+    partial void OnEditProfileBrightnessChanged(int value)
+        => OnPropertyChanged(nameof(EditProfileBrightnessDisplay));
+
+    [RelayCommand]
+    private void BeginEditProfile(SavedLightingProfile? profile)
+    {
+        if (profile is null) return;
+        _editingTargetProfile = profile;
+        EditProfileName = profile.Name;
+        EditProfileDescription = profile.Description;
+        EditProfileMode = Modes.FirstOrDefault(m => m.Mode == profile.State.Mode) ?? Modes[0];
+        EditProfileBrightness = Math.Clamp(profile.State.Brightness, 0, 5);
+        EditProfileSpeed = Math.Clamp(profile.State.Speed, 1, 5);
+        EditProfileRainbow = profile.State.RainbowColors;
+        EditProfileColorHex = profile.State.SolidColor.ToHex();
+        _editingPerKeyColors = new Dictionary<int, RgbColor>(profile.State.PerKeyColors);
+        IsEditingProfile = true;
+    }
+
+    [RelayCommand]
+    private void SelectEditProfileSwatch(string hex) => EditProfileColorHex = hex;
+
+    [RelayCommand]
+    private void CaptureCurrentIntoEditedProfile()
+    {
+        if (_editingTargetProfile is null) return;
+        var current = BuildCurrentStateFromUi();
+        EditProfileMode = Modes.FirstOrDefault(m => m.Mode == current.Mode) ?? Modes[0];
+        EditProfileBrightness = Math.Clamp(current.Brightness, 0, 5);
+        EditProfileSpeed = Math.Clamp(current.Speed, 1, 5);
+        EditProfileRainbow = current.RainbowColors;
+        EditProfileColorHex = current.SolidColor.ToHex();
+        _editingPerKeyColors = new Dictionary<int, RgbColor>(current.PerKeyColors);
+        LastSendStatus = "Captured live lighting into profile editor";
+    }
+
+    [RelayCommand]
+    private void SaveEditedProfile()
+    {
+        if (_editingTargetProfile is null) return;
+
+        var idx = Profiles.IndexOf(_editingTargetProfile);
+        if (idx < 0)
+        {
+            CancelEditProfile();
+            return;
+        }
+
+        var updated = new SavedLightingProfile
+        {
+            Id = _editingTargetProfile.Id, // Preserve Id so Night Schedule & App Rules stay linked
+            Name = string.IsNullOrWhiteSpace(EditProfileName) ? _editingTargetProfile.Name : EditProfileName.Trim(),
+            Description = EditProfileDescription.Trim(),
+            State = new Rk84LightingState
+            {
+                Enabled = EditProfileBrightness > 0,
+                Mode = EditProfileMode.Mode,
+                Brightness = Math.Clamp(EditProfileBrightness, 0, 5),
+                Speed = Math.Clamp(EditProfileSpeed, 1, 5),
+                Sleep = _editingTargetProfile.State.Sleep,
+                RainbowColors = EditProfileRainbow,
+                SolidColor = RgbColor.FromHex(EditProfileColorHex, _editingTargetProfile.State.SolidColor),
+                PerKeyColors = new Dictionary<int, RgbColor>(_editingPerKeyColors)
+            }
+        };
+
+        var wasNightSelected = SelectedNightProfile?.Id == updated.Id;
+        var wasNewRuleSelected = NewRuleProfile?.Id == updated.Id;
+
+        Profiles[idx] = updated;
+        if (wasNightSelected) SelectedNightProfile = updated;
+        if (wasNewRuleSelected) NewRuleProfile = updated;
+
+        _document.Profiles = Profiles.ToList();
+        _store.Save(_document);
+
+        LastSendStatus = $"Updated profile '{updated.Name}'";
+        Log($"Updated profile '{updated.Name}'");
+        CancelEditProfile();
+    }
+
+    [RelayCommand]
+    private void CancelEditProfile()
+    {
+        _editingTargetProfile = null;
+        _editingPerKeyColors.Clear();
+        IsEditingProfile = false;
     }
 
     [RelayCommand]

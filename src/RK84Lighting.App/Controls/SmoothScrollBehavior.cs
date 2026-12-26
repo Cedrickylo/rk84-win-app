@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -7,6 +8,7 @@ namespace RK84Lighting.App.Controls;
 
 /// <summary>
 /// Inertial smooth scrolling behavior for WPF ScrollViewer with reduced-motion support.
+/// Safely yields mouse wheel events to open ComboBox dropdowns, Popups, and nested ScrollViewers.
 /// </summary>
 public static class SmoothScrollBehavior
 {
@@ -54,6 +56,32 @@ public static class SmoothScrollBehavior
             StopAnimation(sv);
     }
 
+    private static bool ShouldYieldToInnerControl(DependencyObject? source, ScrollViewer outer)
+    {
+        // When a WPF ComboBox dropdown is open, WPF captures the mouse on the ComboBox and tunnels
+        // PreviewMouseWheel through the outer ScrollViewer first — yield immediately so the dropdown scrolls.
+        if (Mouse.Captured is ComboBox { IsDropDownOpen: true } or Popup)
+            return true;
+
+        var current = source;
+        while (current is not null && !ReferenceEquals(current, outer))
+        {
+            if (current is ComboBoxItem or Popup)
+                return true;
+
+            if (current is ComboBox { IsDropDownOpen: true })
+                return true;
+
+            if (current is ScrollViewer inner && inner.ScrollableHeight > 0)
+                return true;
+
+            var parent = current is Visual ? VisualTreeHelper.GetParent(current) : null;
+            current = parent ?? LogicalTreeHelper.GetParent(current);
+        }
+
+        return false;
+    }
+
     private static void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
         if (sender is not ScrollViewer sv || !States.TryGetValue(sv, out var state))
@@ -61,6 +89,9 @@ public static class SmoothScrollBehavior
 
         if (!SystemParameters.ClientAreaAnimation)
             return; // Respect reduced motion
+
+        if (ShouldYieldToInnerControl(e.OriginalSource as DependencyObject, sv))
+            return;
 
         e.Handled = true;
 
@@ -94,7 +125,6 @@ public static class SmoothScrollBehavior
             var dt = Math.Clamp((now - state.LastRenderTick) / 1000.0, 0.001, 0.05);
             state.LastRenderTick = now;
 
-            // Frame-rate independent exponential smoothing
             var alpha = 1.0 - Math.Exp(-16.0 * dt);
             state.CurrentOffset += (state.TargetOffset - state.CurrentOffset) * alpha;
 

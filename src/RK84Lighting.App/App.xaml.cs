@@ -28,6 +28,25 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // Show Fluent vertical scrollbar permanently and auto-size/position ComboBox dropdowns (max 13 items, Top vs Bottom)
+        EventManager.RegisterClassHandler(
+            typeof(System.Windows.Controls.ComboBox),
+            FrameworkElement.LoadedEvent,
+            new RoutedEventHandler((sender, _) =>
+            {
+                if (sender is System.Windows.Controls.ComboBox cb)
+                {
+                    System.Windows.Controls.ScrollViewer.SetVerticalScrollBarVisibility(
+                        cb, System.Windows.Controls.ScrollBarVisibility.Auto);
+                    cb.PreviewMouseLeftButtonDown -= OnComboBoxBeforeOpen;
+                    cb.PreviewMouseLeftButtonDown += OnComboBoxBeforeOpen;
+                    cb.PreviewKeyDown -= OnComboBoxBeforeOpen;
+                    cb.PreviewKeyDown += OnComboBoxBeforeOpen;
+                    cb.DropDownOpened -= OnComboBoxDropDownOpened;
+                    cb.DropDownOpened += OnComboBoxDropDownOpened;
+                }
+            }));
+
         DispatcherUnhandledException += (_, args) =>
         {
             LogCrash("DispatcherUnhandledException", args.Exception);
@@ -202,6 +221,102 @@ public partial class App : Application
         _instanceMutex?.ReleaseMutex();
         _instanceMutex?.Dispose();
         Shutdown();
+    }
+
+    private const int MaxDropdownItems = 13;
+    private const double EstimatedComboItemHeight = 35.0;
+    private const double DropdownChromePadding = 12.0;
+
+    private static void OnComboBoxBeforeOpen(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.ComboBox cb && !cb.IsDropDownOpen)
+            ConfigureComboBoxDropdownPlacement(cb);
+    }
+
+    private static void ConfigureComboBoxDropdownPlacement(System.Windows.Controls.ComboBox cb)
+    {
+        var itemCount = Math.Max(1, cb.Items.Count);
+        var desiredMaxHeight = Math.Min(itemCount, MaxDropdownItems) * EstimatedComboItemHeight + DropdownChromePadding;
+
+        var win = Window.GetWindow(cb);
+        var placeTop = false;
+        var finalHeight = desiredMaxHeight;
+
+        if (win is not null && win.ActualHeight > 0 && cb.IsLoaded)
+        {
+            var topLeft = cb.TranslatePoint(new Point(0, 0), win);
+            const double titleBarMargin = 42.0;
+            const double bottomEdgeMargin = 12.0;
+
+            var spaceAbove = Math.Max(0.0, topLeft.Y - titleBarMargin);
+            var spaceBelow = Math.Max(0.0, (win.ActualHeight - bottomEdgeMargin) - (topLeft.Y + cb.ActualHeight));
+
+            if (spaceBelow >= desiredMaxHeight)
+            {
+                placeTop = false;
+                finalHeight = desiredMaxHeight;
+            }
+            else if (spaceAbove > spaceBelow)
+            {
+                placeTop = true;
+                finalHeight = Math.Max(EstimatedComboItemHeight + DropdownChromePadding, Math.Min(desiredMaxHeight, spaceAbove));
+            }
+            else
+            {
+                placeTop = false;
+                finalHeight = Math.Max(EstimatedComboItemHeight + DropdownChromePadding, Math.Min(desiredMaxHeight, spaceBelow));
+            }
+        }
+
+        cb.MaxDropDownHeight = finalHeight;
+        var placement = placeTop
+            ? System.Windows.Controls.Primitives.PlacementMode.Top
+            : System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        cb.SetValue(System.Windows.Controls.Primitives.Popup.PlacementProperty, placement);
+
+        if (cb.Template?.FindName("Popup", cb) is System.Windows.Controls.Primitives.Popup popup)
+        {
+            popup.Placement = placement;
+            popup.VerticalOffset = placeTop ? -1 : 1;
+        }
+    }
+
+    private static void OnComboBoxDropDownOpened(object? sender, EventArgs e)
+    {
+        if (sender is not System.Windows.Controls.ComboBox cb) return;
+
+        ConfigureComboBoxDropdownPlacement(cb);
+
+        // Wait one dispatcher frame so the Popup visual tree is realized, then pin its DynamicScrollBar visible
+        cb.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (cb.Template?.FindName("Popup", cb) is System.Windows.Controls.Primitives.Popup popup &&
+                popup.Child is DependencyObject root)
+            {
+                PinDropdownScrollBarVisible(root);
+            }
+        });
+    }
+
+    private static void PinDropdownScrollBarVisible(DependencyObject node)
+    {
+        if (node is DynamicScrollViewer dsv)
+        {
+            dsv.Timeout = int.MaxValue;
+            dsv.IsScrollingVertically = true;
+        }
+        else if (node is DynamicScrollBar dsb)
+        {
+            dsb.Timeout = int.MaxValue;
+            dsb.IsScrolling = true;
+            dsb.IsInteracted = true;
+        }
+
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);
+        for (var i = 0; i < count; i++)
+        {
+            PinDropdownScrollBarVisible(System.Windows.Media.VisualTreeHelper.GetChild(node, i));
+        }
     }
 
     private static void LogCrash(string source, Exception ex)

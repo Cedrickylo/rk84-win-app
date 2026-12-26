@@ -1,0 +1,179 @@
+<UserControl x:Class="RK84Lighting.App.Views.PerKeyView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:controls="clr-namespace:RK84Lighting.App.Controls">
+    <StackPanel>
+        <Grid Margin="0,0,0,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Margin="0,0,16,0">
+                <TextBlock Text="Per-Key Studio" FontSize="26" FontWeight="SemiBold" />
+                <TextBlock Text="Click or drag across keys to paint your RK84N 84-key ANSI layout" FontSize="12.5" Opacity="0.68" Margin="0,4,0,0" TextWrapping="Wrap" />
+            </StackPanel>
+            <ui:Button Grid.Column="1"
+                       Appearance="Primary"
+                       Icon="{ui:SymbolIcon Save20}"
+                       Content="Save to keyboard"
+                       Command="{Binding SavePerKeyToKeyboardCommand}"
+                       VerticalAlignment="Center" />
+        </Grid>
+
+        <!-- Focal Moment: Interactive 84-Key Visual Deck -->
+        <controls:KeyboardCanvasControl x:Name="KeyboardCanvas"
+                                        KeyCaps="{Binding KeyCaps}"
+                                        IsInteractive="True"
+                                        KeyInteracted="KeyboardCanvas_KeyInteracted"
+                                        Margin="0,0,0,16" />
+
+        <!-- Quiet Brush & Zone Toolbar -->
+        <Border Padding="16"
+                CornerRadius="8"
+                Margin="0,0,0,12"
+                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
+            <StackPanel>
+                <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,8">
+                        <Border Width="36"
+                                Height="36"
+                                CornerRadius="8"
+                                Margin="0,0,12,0"
+                                BorderBrush="{DynamicResource ControlElevationBorderBrush}"
+                                BorderThickness="1"
+                                Background="{Binding CurrentBrushColor, Converter={StaticResource RgbToBrush}}" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Brush color" FontSize="13" FontWeight="Medium" />
+                            <TextBlock Text="{Binding BrushHex}" FontSize="11.5" FontFamily="Consolas" Opacity="0.7" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,8">
+                        <ui:Button Content="Paint"
+                                   Icon="{ui:SymbolIcon Edit20}"
+                                   Command="{Binding SetToolCommand}"
+                                   CommandParameter="Paint"
+                                   Margin="0,0,8,0">
+                            <ui:Button.Style>
+                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsPaintTool}" Value="True">
+                                            <Setter Property="Appearance" Value="Primary" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ui:Button.Style>
+                        </ui:Button>
+                        <ui:Button Content="Erase"
+                                   Icon="{ui:SymbolIcon Eraser20}"
+                                   Command="{Binding SetToolCommand}"
+                                   CommandParameter="Erase"
+                                   Margin="0,0,8,0">
+                            <ui:Button.Style>
+                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsEraseTool}" Value="True">
+                                            <Setter Property="Appearance" Value="Primary" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ui:Button.Style>
+                        </ui:Button>
+                        <ui:Button Content="Pick"
+                                   Icon="{ui:SymbolIcon Eyedropper20}"
+                                   Command="{Binding SetToolCommand}"
+                                   CommandParameter="Eyedropper"
+                                   Margin="0,0,8,0">
+                            <ui:Button.Style>
+                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsEyedropperTool}" Value="True">
+                                            <Setter Property="Appearance" Value="Primary" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ui:Button.Style>
+                        </ui:Button>
+                        <ui:Button Content="Accent" Command="{Binding UseWindowsAccentForBrushCommand}" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
+                        <TextBlock Text="Live preview" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,8,0" Opacity="0.78" />
+                        <ui:ToggleSwitch IsChecked="{Binding LivePreviewPerKey}" />
+                    </StackPanel>
+                </WrapPanel>
+
+                <!-- Swatches -->
+                <ItemsControl ItemsSource="{Binding CuratedPaletteHex}" Margin="0,0,0,12">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Margin="0,0,8,8" Padding="0" Width="26" Height="26" Cursor="Hand" ToolTip="{Binding}"
+                                    Command="{Binding DataContext.SelectBrushSwatchCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    CommandParameter="{Binding}">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border CornerRadius="6" Background="{Binding Converter={StaticResource HexToBrush}}" BorderBrush="#44FFFFFF" BorderThickness="1" />
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- RGB Sliders -->
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="24" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="36" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="R" FontWeight="Medium" Foreground="#E06C75" VerticalAlignment="Center" />
+                    <Slider Grid.Column="1" Minimum="0" Maximum="255" Value="{Binding BrushRed}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding BrushRed}" TextAlignment="Right" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.8" />
+                </Grid>
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="24" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="36" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="G" FontWeight="Medium" Foreground="#57B87B" VerticalAlignment="Center" />
+                    <Slider Grid.Column="1" Minimum="0" Maximum="255" Value="{Binding BrushGreen}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding BrushGreen}" TextAlignment="Right" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.8" />
+                </Grid>
+                <Grid Margin="0,0,0,16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="24" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="36" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="B" FontWeight="Medium" Foreground="#5294E2" VerticalAlignment="Center" />
+                    <Slider Grid.Column="1" Minimum="0" Maximum="255" Value="{Binding BrushBlue}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding BrushBlue}" TextAlignment="Right" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.8" />
+                </Grid>
+
+                <!-- Zone Fill -->
+                <WrapPanel>
+                    <TextBlock Text="Quick fill" VerticalAlignment="Center" Margin="0,0,12,8" FontSize="12.5" Opacity="0.72" />
+                    <ui:Button Content="All keys" Command="{Binding FillPerKeyZoneCommand}" CommandParameter="All" Margin="0,0,8,8" />
+                    <ui:Button Content="WASD" Command="{Binding FillPerKeyZoneCommand}" CommandParameter="WASD" Margin="0,0,8,8" />
+                    <ui:Button Content="Arrows" Command="{Binding FillPerKeyZoneCommand}" CommandParameter="Arrows" Margin="0,0,8,8" />
+                    <ui:Button Content="Function row" Command="{Binding FillPerKeyZoneCommand}" CommandParameter="Function" Margin="0,0,8,8" />
+                    <ui:Button Content="Modifiers" Command="{Binding FillPerKeyZoneCommand}" CommandParameter="Modifiers" Margin="0,0,8,8" />
+                    <ui:Button Content="Clear all" Appearance="Secondary" Command="{Binding FillPerKeyZoneCommand}" CommandParameter="Clear" Margin="0,0,8,8" />
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Text="Live preview updates the keyboard temporarily while painting. Use Save to keyboard to store your layout in onboard memory for 2.4GHz and Bluetooth use."
+                   FontSize="12"
+                   Opacity="0.65"
+                   TextWrapping="Wrap" />
+    </StackPanel>
+</UserControl>

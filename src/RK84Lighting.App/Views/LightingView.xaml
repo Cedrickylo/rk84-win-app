@@ -1,0 +1,236 @@
+<UserControl x:Class="RK84Lighting.App.Views.LightingView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <StackPanel>
+        <TextBlock Text="Lighting" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,16" />
+
+        <!-- Windows Sync Active Notice -->
+        <Border Padding="16,12"
+                CornerRadius="8"
+                Margin="0,0,0,16"
+                Visibility="{Binding EnableWindowsSync, Converter={StaticResource BoolToVis}}"
+                Background="{DynamicResource SystemFillColorAttentionBackgroundBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ui:SymbolIcon Grid.Column="0" Symbol="Window20" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top" />
+                <StackPanel Grid.Column="1" Margin="0,0,16,0" VerticalAlignment="Center">
+                    <TextBlock Text="Synced with Windows 11" FontWeight="Medium" FontSize="13.5" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding WindowsSyncSummary}" FontSize="12" Opacity="0.75" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ui:Button Content="Sync now" Command="{Binding SyncWithWindowsNowCommand}" Margin="0,0,8,0" />
+                    <ui:Button Content="Manual" Appearance="Secondary" Command="{Binding SwitchToManualModeCommand}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Master Lighting Toggle -->
+        <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Power20}">
+            <ui:CardControl.Header>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="Keyboard backlight" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="Turn RK84 LEDs on or off" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ui:ToggleSwitch IsChecked="{Binding LightingEnabled}" OnContent="On" OffContent="Off" />
+        </ui:CardControl>
+
+        <!-- Brightness -->
+        <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon BrightnessHigh20}">
+            <ui:CardControl.Header>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="Brightness" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="Adjust LED intensity across the RK84's 5 hardware levels" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Slider Width="160"
+                        Minimum="0"
+                        Maximum="5"
+                        TickFrequency="1"
+                        IsSnapToTickEnabled="True"
+                        VerticalAlignment="Center"
+                        Value="{Binding Brightness}" />
+                <TextBlock Text="{Binding BrightnessDisplay}"
+                           Width="40"
+                           TextAlignment="Right"
+                           VerticalAlignment="Center"
+                           FontFamily="Consolas"
+                           FontSize="12.5"
+                           Margin="8,0,0,0" />
+            </StackPanel>
+        </ui:CardControl>
+
+        <!-- Effects & Color -->
+        <ui:CardExpander Margin="0,0,0,8" IsExpanded="True" Icon="{ui:SymbolIcon Sparkle20}">
+            <ui:CardExpander.Header>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+                        <TextBlock Text="Effects &amp; color" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                        <TextBlock Text="Choose a built-in RK84 hardware animation and color" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
+                    <ComboBox Grid.Column="1"
+                              Width="200"
+                              Margin="0,0,8,0"
+                              ItemsSource="{Binding Modes}"
+                              SelectedItem="{Binding SelectedMode}"
+                              DisplayMemberPath="Name"
+                              VerticalAlignment="Center" />
+                </Grid>
+            </ui:CardExpander.Header>
+
+            <StackPanel Margin="0,4">
+                <!-- Animation Speed -->
+                <Grid Margin="0,0,0,16" Visibility="{Binding ShowSpeedControls, Converter={StaticResource BoolToVis}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                        <TextBlock Text="Animation speed" FontSize="13.5" FontWeight="Medium" TextWrapping="Wrap" />
+                        <TextBlock Text="Controls how fast hardware effects cycle" FontSize="12" Opacity="0.65" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Slider Width="160"
+                                Minimum="1"
+                                Maximum="5"
+                                TickFrequency="1"
+                                IsSnapToTickEnabled="True"
+                                VerticalAlignment="Center"
+                                Value="{Binding Speed}" />
+                        <TextBlock Text="{Binding Speed, StringFormat={}{0} / 5}"
+                                   Width="40"
+                                   TextAlignment="Right"
+                                   FontFamily="Consolas"
+                                   VerticalAlignment="Center"
+                                   Margin="8,0,0,0" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Rainbow Mixin Toggle -->
+                <Grid Margin="0,0,0,16" Visibility="{Binding ShowRainbowToggle, Converter={StaticResource BoolToVis}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                        <TextBlock Text="Multi-color rainbow cycle" FontSize="13.5" FontWeight="Medium" TextWrapping="Wrap" />
+                        <TextBlock Text="Blend rainbow hues instead of using a single solid color" FontSize="12" Opacity="0.65" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
+                    <ui:ToggleSwitch Grid.Column="1" IsChecked="{Binding RainbowColors}" VerticalAlignment="Center" />
+                </Grid>
+
+                <!-- Color Picker -->
+                <StackPanel Visibility="{Binding ShowColorControls, Converter={StaticResource BoolToVis}}">
+                    <Separator Margin="0,0,0,16" Opacity="0.25" />
+
+                    <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
+                        <Border Width="40"
+                                Height="40"
+                                CornerRadius="8"
+                                Margin="0,0,12,8"
+                                BorderBrush="{DynamicResource ControlElevationBorderBrush}"
+                                BorderThickness="1"
+                                Background="{Binding CurrentSolidColor, Converter={StaticResource RgbToBrush}}" />
+
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,8">
+                            <TextBlock Text="Lighting color" FontSize="13.5" FontWeight="Medium" />
+                            <TextBlock Text="{Binding HexColor}" FontSize="12" Opacity="0.7" FontFamily="Consolas" />
+                        </StackPanel>
+
+                        <ui:TextBox x:Name="HexInputBox"
+                                    Width="96"
+                                    Text="{Binding HexColor, Mode=OneWay}"
+                                    Margin="0,0,8,8"
+                                    VerticalAlignment="Center"
+                                    PlaceholderText="#0078D4" />
+                        <ui:Button Content="Set"
+                                   Command="{Binding ApplyHexColorCommand}"
+                                   CommandParameter="{Binding Text, ElementName=HexInputBox}"
+                                   Margin="0,0,8,8"
+                                   VerticalAlignment="Center" />
+                        <ui:Button Content="Windows accent"
+                                   Icon="{ui:SymbolIcon Color20}"
+                                   Command="{Binding UseWindowsAccentForManualCommand}"
+                                   Margin="0,0,0,8"
+                                   VerticalAlignment="Center" />
+                    </WrapPanel>
+
+                    <ItemsControl ItemsSource="{Binding CuratedPaletteHex}" Margin="0,0,0,12">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Margin="0,0,8,8" Padding="0" Width="28" Height="28" Cursor="Hand" ToolTip="{Binding}"
+                                        Command="{Binding DataContext.SelectSwatchCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border CornerRadius="6" Background="{Binding Converter={StaticResource HexToBrush}}" BorderBrush="#44FFFFFF" BorderThickness="1" />
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="24" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="36" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="R" FontWeight="Medium" Foreground="#E06C75" VerticalAlignment="Center" />
+                        <Slider Grid.Column="1" Minimum="0" Maximum="255" Value="{Binding Red}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="{Binding Red}" TextAlignment="Right" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.8" />
+                    </Grid>
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="24" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="36" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="G" FontWeight="Medium" Foreground="#57B87B" VerticalAlignment="Center" />
+                        <Slider Grid.Column="1" Minimum="0" Maximum="255" Value="{Binding Green}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="{Binding Green}" TextAlignment="Right" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.8" />
+                    </Grid>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="24" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="36" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="B" FontWeight="Medium" Foreground="#5294E2" VerticalAlignment="Center" />
+                        <Slider Grid.Column="1" Minimum="0" Maximum="255" Value="{Binding Blue}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="{Binding Blue}" TextAlignment="Right" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.8" />
+                    </Grid>
+                </StackPanel>
+            </StackPanel>
+        </ui:CardExpander>
+
+        <!-- Sleep Timeout -->
+        <ui:CardControl Icon="{ui:SymbolIcon WeatherMoon20}">
+            <ui:CardControl.Header>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="Hardware sleep timeout" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="Onboard idle timer saved on the RK84 (also applies when using 2.4GHz or Bluetooth)" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ComboBox Width="150"
+                      ItemsSource="{Binding SleepLabels}"
+                      SelectedIndex="{Binding SleepIndex}" />
+        </ui:CardControl>
+    </StackPanel>
+</UserControl>

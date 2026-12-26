@@ -1,0 +1,116 @@
+<UserControl x:Class="RK84Lighting.App.Views.WindowsSyncView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <StackPanel>
+        <TextBlock Text="Windows Sync" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,16" />
+
+        <!-- Live Windows 11 Signals Summary Card -->
+        <Border Padding="16"
+                CornerRadius="8"
+                Margin="0,0,0,12"
+                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0"
+                        Width="40"
+                        Height="40"
+                        CornerRadius="8"
+                        Margin="0,0,16,0"
+                        BorderBrush="{DynamicResource ControlElevationBorderBrush}"
+                        BorderThickness="1"
+                        Background="{Binding WindowsAccentHex, Converter={StaticResource HexToBrush}}" />
+
+                <StackPanel Grid.Column="1" Margin="0,0,16,0" VerticalAlignment="Center">
+                    <TextBlock Text="Windows 11 Dynamic Lighting &amp; accent" FontSize="14.5" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding WindowsSyncSummary}" FontSize="12" Opacity="0.72" Margin="0,4,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ui:Button Content="Windows Settings"
+                               Icon="{ui:SymbolIcon Open20}"
+                               Command="{Binding OpenWindowsDynamicLightingSettingsCommand}"
+                               Margin="0,0,8,0" />
+                    <ui:Button Content="Sync now"
+                               Appearance="Primary"
+                               Command="{Binding SyncWithWindowsNowCommand}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Master Windows Sync Toggle -->
+        <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon ArrowSync20}">
+            <ui:CardControl.Header>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="Enable Windows Sync" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="Update your RK84 automatically whenever Windows Dynamic Lighting or your accent color changes" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ui:ToggleSwitch IsChecked="{Binding EnableWindowsSync}" />
+        </ui:CardControl>
+
+        <!-- Sync Mode Selector -->
+        <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Color20}">
+            <ui:CardControl.Header>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="Sync source" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="Mirror full Windows Dynamic Lighting settings (effect, brightness, speed, color) or follow System Accent only" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ComboBox Width="220" SelectedIndex="{Binding SyncModeIndex}">
+                <ComboBoxItem Content="Windows Dynamic Lighting" />
+                <ComboBoxItem Content="System Accent Color only" />
+            </ComboBox>
+        </ui:CardControl>
+
+        <!-- Lock Screen Behavior (Off OR Reduced Brightness) -->
+        <ui:CardExpander Margin="0,0,0,8" IsExpanded="True" Icon="{ui:SymbolIcon LockClosed20}">
+            <ui:CardExpander.Header>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                        <TextBlock Text="Adjust keyboard LEDs when PC locks" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                        <TextBlock Text="Turn LEDs off or reduce brightness on Win+L and restore automatically when unlocked" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
+                    <ui:ToggleSwitch Grid.Column="1" IsChecked="{Binding TurnOffOnLock}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                </Grid>
+            </ui:CardExpander.Header>
+
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                    <TextBlock Text="Locked brightness level" FontSize="13.5" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="Choose whether to turn off lighting completely or keep a low glow while locked" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+                <ComboBox Grid.Column="1"
+                          Width="150"
+                          ItemsSource="{Binding DimBrightnessOptions}"
+                          SelectedIndex="{Binding LockBrightnessLevel}" />
+            </Grid>
+        </ui:CardExpander>
+
+        <!-- Sleep Awareness -->
+        <ui:CardControl Icon="{ui:SymbolIcon Power20}">
+            <ui:CardControl.Header>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="Turn off LEDs when PC sleeps" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="Switch off the keyboard backlight on system suspend and restore on wake" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ui:ToggleSwitch IsChecked="{Binding TurnOffOnSleep}" />
+        </ui:CardControl>
+    </StackPanel>
+</UserControl>

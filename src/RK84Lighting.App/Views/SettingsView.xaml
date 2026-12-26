@@ -1,0 +1,128 @@
+<UserControl x:Class="RK84Lighting.App.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <StackPanel>
+        <TextBlock Text="Settings" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,16" />
+
+        <!-- Appearance -->
+        <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon DarkTheme20}">
+            <ui:CardControl.Header>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="App theme" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="Match your Windows 11 appearance automatically or pick a fixed theme" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ComboBox Width="170" SelectedIndex="{Binding ThemeIndex}">
+                <ComboBoxItem Content="Use system setting" />
+                <ComboBoxItem Content="Dark" />
+                <ComboBoxItem Content="Light" />
+            </ComboBox>
+        </ui:CardControl>
+
+        <!-- Startup -->
+        <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Rocket20}">
+            <ui:CardControl.Header>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="Start with Windows" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="Launch automatically when you sign in to keep Windows Sync and indicators running" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ui:ToggleSwitch IsChecked="{Binding StartWithWindows}" />
+        </ui:CardControl>
+
+        <!-- Start Minimized -->
+        <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon ArrowMinimize20}">
+            <ui:CardControl.Header>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="Start minimized to system tray" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="Run quietly in the tray without opening the main window on startup" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ui:ToggleSwitch IsChecked="{Binding StartMinimizedToTray}" />
+        </ui:CardControl>
+
+        <!-- Minimize on Close -->
+        <ui:CardControl Margin="0,0,0,16" Icon="{ui:SymbolIcon DismissSquare20}">
+            <ui:CardControl.Header>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="Minimize to tray when closing window" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="Keep background sync and automations running until you select Exit from the tray menu" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ui:ToggleSwitch IsChecked="{Binding MinimizeToTrayOnClose}" />
+        </ui:CardControl>
+
+        <!-- HID Diagnostics Expander -->
+        <ui:CardExpander IsExpanded="False" Icon="{ui:SymbolIcon UsbPlug20}">
+            <ui:CardExpander.Header>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                        <TextBlock Text="HID device inspector &amp; logs" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                        <TextBlock Text="Inspect connected Royal Kludge HID interfaces and recent packet sends" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
+                    <ui:Button Grid.Column="1"
+                               Content="Rescan"
+                               Icon="{ui:SymbolIcon ArrowClockwise20}"
+                               Command="{Binding RefreshDevicesCommand}"
+                               Margin="0,0,8,0"
+                               VerticalAlignment="Center" />
+                </Grid>
+            </ui:CardExpander.Header>
+
+            <StackPanel>
+                <TextBlock Text="Detected VID 0x258A interfaces" FontWeight="Medium" FontSize="12.5" Margin="0,0,0,8" />
+                <ItemsControl ItemsSource="{Binding DetectedDevices}" Margin="0,0,0,16">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Padding="12,8"
+                                    Margin="0,0,0,4"
+                                    CornerRadius="6"
+                                    Background="{DynamicResource ControlFillColorDefaultBrush}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="88" />
+                                        <ColumnDefinition Width="64" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding VidPidHex}" FontFamily="Consolas" FontWeight="Medium" FontSize="12" />
+                                    <TextBlock Grid.Column="1" Text="{Binding CollectionTag}" FontFamily="Consolas" FontSize="12" Opacity="0.8" />
+                                    <TextBlock Grid.Column="2" FontSize="12" Opacity="0.8" TextWrapping="Wrap" Margin="0,0,8,0">
+                                        <Run Text="{Binding ModelName, Mode=OneWay}" />
+                                        <Run Text=" · Feat=" />
+                                        <Run Text="{Binding FeatureReportByteLength, Mode=OneWay}" />
+                                        <Run Text="B" />
+                                    </TextBlock>
+                                    <TextBlock Grid.Column="3" FontSize="11.5" FontWeight="Medium" Foreground="#30B85A"
+                                               Visibility="{Binding IsControlInterface, Converter={StaticResource BoolToVis}}"
+                                               Text="Control" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Text="Recent activity" FontWeight="Medium" FontSize="12.5" Margin="0,0,0,8" />
+                <Border Padding="12,8"
+                        CornerRadius="6"
+                        MaxHeight="180"
+                        Background="{DynamicResource ControlFillColorDefaultBrush}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding DiagnosticLogs}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" FontFamily="Consolas" FontSize="11.5" Opacity="0.82" Margin="0,2" TextWrapping="Wrap" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Border>
+            </StackPanel>
+        </ui:CardExpander>
+    </StackPanel>
+</UserControl>

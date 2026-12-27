@@ -1,13 +1,14 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
-using System.Windows;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
+using RK84Lighting.App.Services;
 using RK84Lighting.Core.Automation;
 using RK84Lighting.Core.Hid;
+using RK84Lighting.Core.Ipc;
 using RK84Lighting.Core.Layout;
 using RK84Lighting.Core.Models;
 using RK84Lighting.Core.Storage;
@@ -43,43 +44,26 @@ public sealed partial class BlockableKeyItemViewModel : ObservableObject
     partial void OnIsSelectedChanged(bool value) => SelectionChangedCallback?.Invoke();
 }
 
+/// <summary>
+/// Lean UI-process ViewModel connected to the isolated headless RK84 Service process via Named Pipe IPC.
+/// Runs zero hardware timers, zero registry watchers, and zero keyboard hooks in the UI process.
+/// </summary>
 public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
-    private readonly Rk84HidService _hidService = new();
     private readonly AppStateStore _store = new();
-    private readonly WindowsSyncWatcher _windowsWatcher = new();
-    private readonly KeyBlockerService _keyBlocker = new();
+    private readonly IpcPipeClient _ipcClient;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _applyDebounceTimer;
-    private readonly DispatcherTimer _transientHeartbeatTimer;
-    private readonly DispatcherTimer _lockKeyTimer;
-    private readonly DispatcherTimer _automationTimer;
 
     private AppStateDocument _document;
     private bool _isInitializing = true;
-    private bool _suppressAutoApply;
-    private bool _isLocked;
-    private bool _isSuspended;
-    private bool _isIdleDimmed;
-    private bool _isNightActive;
-    private string? _activeAppRuleId;
-    private Rk84LightingState? _stateBeforeAppRule;
-    private bool _windowsSyncBeforeAppRule;
-
-    private bool _transientActive;
-    private Dictionary<int, RgbColor> _lastTransientFrame = new();
-    private double _lastTransientScale = 1.0;
-
-    private bool _lastCapsState;
-    private bool _lastScrollState;
-    private int _cycleProfileIndex;
-    private bool _isWindowVisible = true;
+    private bool _suppressSend;
 
     // --- Device State ---
     [ObservableProperty] private Rk84DeviceInfo? _activeDevice;
     [ObservableProperty] private bool _isConnected;
     [ObservableProperty] private string _connectionTitle = "RK84N RGB";
-    [ObservableProperty] private string _connectionSubtitle = "Plug in USB-C to configure lighting. Saved layouts remain active on 2.4GHz and Bluetooth";
+    [ObservableProperty] private string _connectionSubtitle = "Connecting to background service...";
     [ObservableProperty] private string _lastSendStatus = "Ready";
 
     public ObservableCollection<Rk84DeviceInfo> DetectedDevices { get; } = new();
@@ -154,7 +138,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _enableWindowsSync = true;
     [ObservableProperty] private bool _mirrorDynamicLightingSettings = true;
     [ObservableProperty] private bool _turnOffOnLock = true;
-    [ObservableProperty] private int _lockBrightnessLevel; // 0 = Off, 1 = 20%, 2 = 40%
+    [ObservableProperty] private int _lockBrightnessLevel;
     [ObservableProperty] private bool _turnOffOnSleep = true;
     [ObservableProperty] private DynamicLightingSnapshot _windowsSnapshot;
     [ObservableProperty] private string _windowsSyncSummary = "Reading Windows 11 Dynamic Lighting";
@@ -174,10 +158,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    // --- Lock Key Visual Indicators (Caps Lock & Scroll Lock) ---
+    // --- Lock Key Visual Indicators ---
     [ObservableProperty] private bool _enableCapsLockIndicator = true;
     [ObservableProperty] private string _capsLockColorHex = "#FFB900";
-    [ObservableProperty] private Rk84KeyDefinition _selectedCapsLockKey = Rk84KeyMap.Keys.First(k => k.BufferIndex == 2); // Tab (Caps key itself is hardwired white on RK84)
+    [ObservableProperty] private Rk84KeyDefinition _selectedCapsLockKey = Rk84KeyMap.Keys.First(k => k.BufferIndex == 2);
     [ObservableProperty] private bool _enableScrollLockIndicator;
     [ObservableProperty] private string _scrollLockColorHex = "#00CC6A";
     [ObservableProperty] private Rk84KeyDefinition _selectedScrollLockKey = Rk84KeyMap.Keys.First(k => k.BufferIndex == 84);
@@ -187,7 +171,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // --- Idle Auto-Dim ---
     [ObservableProperty] private bool _idleDimEnabled;
     [ObservableProperty] private int _idleDimMinutes = 5;
-    [ObservableProperty] private int _idleDimBrightnessLevel = 1; // 20%
+    [ObservableProperty] private int _idleDimBrightnessLevel = 1;
 
     // --- Night Schedule ---
     [ObservableProperty] private bool _nightScheduleEnabled;
@@ -206,7 +190,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // --- Global Hotkeys ---
     [ObservableProperty] private bool _globalHotkeysEnabled;
 
-    // --- Key Blocker (Accidental Key Guard) ---
+    // --- Key Blocker ---
     public ObservableCollection<BlockableKeyItemViewModel> BlockableKeys { get; } = new();
     [ObservableProperty] private bool _keyBlockerFeatureEnabled = true;
     [ObservableProperty] private bool _isKeyBlockerLocked;
@@ -233,101 +217,63 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _startWithWindows;
     [ObservableProperty] private bool _startMinimizedToTray;
     [ObservableProperty] private bool _minimizeToTrayOnClose = true;
+    [ObservableProperty] private bool _enableMicaBackdrop = true;
+    [ObservableProperty] private bool _isWindowsTransparencyEnabled = true;
     [ObservableProperty] private int _themeIndex; // 0=System, 1=Dark, 2=Light
 
+    public string MicaStatusSubtitle => !IsWindowsTransparencyEnabled
+        ? "Automatically turned off because Windows transparency effects are disabled"
+        : EnableMicaBackdrop
+            ? "Uses Windows 11 hardware DWM Mica backdrop (turns off automatically if Windows transparency is off)"
+            : "Off — using a solid Windows 11 surface for minimal GPU usage";
+
     public string CurrentThemePreference => ThemeIndex switch { 1 => "Dark", 2 => "Light", _ => "System" };
-    public string TrayTooltip => IsConnected
-        ? $"RK84 Lighting · {(LightingEnabled ? $"{Brightness * 20}%" : "Off")}{(EnableWindowsSync ? " · Win Sync" : "")}"
-        : "RK84 Lighting · Not connected (Standby)";
 
     public event Action<string>? ThemeChangeRequested;
-    public event Action<bool>? HotkeysEnabledChanged;
-    public event Action<bool>? KeyBlockerHotkeyChanged;
-    public event Action<bool, bool>? PowerStandbyChanged; // (enterEcoStandby, shouldTrimMemory)
     public event Action<string>? NavigateRequested;
 
     public MainViewModel()
     {
         _dispatcher = Dispatcher.CurrentDispatcher;
 
-        _applyDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
+        _applyDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
         _applyDebounceTimer.Tick += (_, _) =>
         {
             _applyDebounceTimer.Stop();
-            ApplyManualStateToHardware();
+            SendManualStateCommand();
         };
 
-        // Keeps RK84 transient 0x06 frames steady well below the firmware revert timeout (~3s) to eliminate flicker
-        _transientHeartbeatTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
-        _transientHeartbeatTimer.Tick += (_, _) => SendTransientHeartbeat();
-
-        // Passive GetKeyState check (zero keyboard hooks, instant response)
-        _lockKeyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
-        _lockKeyTimer.Tick += (_, _) => PollLockKeys();
-
-        // Periodic automation checks (idle dim, foreground app rules, night schedule)
-        _automationTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
-        _automationTimer.Tick += (_, _) => TickAutomations();
-
+        // Load cached state immediately for instant 0ms first paint while Named Pipe connects (~2ms)
         _document = _store.Load();
         _windowsSnapshot = DynamicLightingMapper.ReadCurrentSnapshot();
 
         InitializeKeyCapCollections(_document.ActiveState.PerKeyColors);
-        LoadFromDocument(_document);
-
-        _windowsWatcher.LightingOrAccentChanged += (_, snap) =>
-            _dispatcher.Invoke(() => HandleWindowsSnapshotChanged(snap));
-        _windowsWatcher.SessionLockedChanged += (_, locked) =>
-            _dispatcher.Invoke(() => HandleSessionLock(locked));
-        _windowsWatcher.SystemSuspendedChanged += (_, suspended) =>
-            _dispatcher.Invoke(() => HandleSystemSleep(suspended));
+        ApplyDocumentToProperties(_document, updatePerKeyEditor: true);
+        UpdateWindowsSnapshotSummary();
+        SyncLiveDeckPreviewLocal();
 
         _isInitializing = false;
 
-        _lastCapsState = LockKeyMonitor.IsCapsLockOn();
-        _lastScrollState = LockKeyMonitor.IsScrollLockOn();
-        IsCapsLockActive = _lastCapsState;
-        IsScrollLockActive = _lastScrollState;
+        _ipcClient = new IpcPipeClient(
+            IpcConstants.PipeName,
+            ensureServiceRunning: () => ProcessLauncher.EnsureServiceRunning(waitReadyMs: 1500));
 
-        RefreshDevices(autoApplyOnFind: true);
-        _windowsWatcher.Start();
-        UpdateTimerStates();
-        UpdateWindowsSnapshotSummary();
-        UpdateAutomationBanner();
-        SyncLiveDeckPreview();
+        _ipcClient.SnapshotReceived += snap =>
+            _dispatcher.BeginInvoke(() => ApplyServiceSnapshot(snap));
+
+        _ipcClient.ServiceConnectionChanged += connected =>
+            _dispatcher.BeginInvoke(() =>
+            {
+                if (!connected)
+                    LastSendStatus = "Reconnecting to background service...";
+            });
+
+        _ipcClient.Start();
     }
 
-    public void SetWindowVisible(bool visible)
+    public void RequestServiceShutdown()
     {
-        _isWindowVisible = visible;
-        UpdateTimerStates();
-        UpdatePowerStandbyState();
-        if (visible)
-            SyncLiveDeckPreview();
-    }
-
-    private void UpdateTimerStates()
-    {
-        // When keyboard is disconnected and window is hidden, stop ALL background timers (0 wakeups/sec)
-        var needLockTimer = _isWindowVisible || (IsConnected && (EnableCapsLockIndicator || EnableScrollLockIndicator));
-        if (needLockTimer && !_lockKeyTimer.IsEnabled)
-            _lockKeyTimer.Start();
-        else if (!needLockTimer && _lockKeyTimer.IsEnabled)
-            _lockKeyTimer.Stop();
-
-        var needAutomationTimer = IsConnected && (IdleDimEnabled || NightScheduleEnabled || AppRules.Count > 0);
-        if (needAutomationTimer && !_automationTimer.IsEnabled)
-            _automationTimer.Start();
-        else if (!needAutomationTimer && _automationTimer.IsEnabled)
-            _automationTimer.Stop();
-    }
-
-    private void UpdatePowerStandbyState()
-    {
-        // Ultra-low-power EcoQoS standby whenever the RK84 is disconnected
-        var enterEco = !IsConnected;
-        var shouldTrim = enterEco && !_isWindowVisible;
-        PowerStandbyChanged?.Invoke(enterEco, shouldTrim);
+        _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.ShutdownService });
     }
 
     private void InitializeKeyCapCollections(Dictionary<int, RgbColor> savedColors)
@@ -344,87 +290,164 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void LoadFromDocument(AppStateDocument doc)
+    private void ApplyServiceSnapshot(EngineSnapshot snap)
     {
-        _suppressAutoApply = true;
+        var prevTransparency = IsWindowsTransparencyEnabled;
+        var prevTheme = CurrentThemePreference;
+        var prevLightMode = WindowsSnapshot.AppsUseLightTheme;
+
+        _suppressSend = true;
         try
         {
-            LightingEnabled = doc.ActiveState.Enabled;
-            SelectedMode = Modes.FirstOrDefault(m => m.Mode == doc.ActiveState.Mode) ?? Modes[0];
-            Brightness = Math.Clamp(doc.ActiveState.Brightness, 0, 5);
-            Speed = Math.Clamp(doc.ActiveState.Speed, 1, 5);
-            SleepIndex = Math.Clamp(doc.ActiveState.Sleep - 1, 0, 4);
-            RainbowColors = doc.ActiveState.RainbowColors;
-            SetColorRgb(doc.ActiveState.SolidColor);
+            _document = snap.Document ?? _document;
+            ActiveDevice = snap.ActiveDevice;
+            IsConnected = snap.IsConnected;
+            ConnectionTitle = snap.ConnectionTitle;
+            ConnectionSubtitle = snap.ConnectionSubtitle;
+            LastSendStatus = snap.LastSendStatus;
+            ActiveAutomationBanner = snap.ActiveAutomationBanner;
+            OnPropertyChanged(nameof(HasActiveAutomationBanner));
 
-            EnableWindowsSync = doc.WindowsSync.EnableWindowsSync;
-            MirrorDynamicLightingSettings = doc.WindowsSync.MirrorDynamicLightingSettings;
-            TurnOffOnLock = doc.WindowsSync.TurnOffOnLock;
-            LockBrightnessLevel = Math.Clamp(doc.WindowsSync.LockBrightnessLevel, 0, 2);
-            TurnOffOnSleep = doc.WindowsSync.TurnOffOnSleep;
+            IsCapsLockActive = snap.IsCapsLockActive;
+            IsScrollLockActive = snap.IsScrollLockActive;
+            HasUnsavedPerKeyChanges = snap.HasUnsavedPerKeyChanges;
 
-            EnableCapsLockIndicator = doc.LockIndicators.EnableCapsLockIndicator;
-            CapsLockColorHex = doc.LockIndicators.CapsLockColor.ToHex();
-            SelectedCapsLockKey = AllKeys.FirstOrDefault(k => k.BufferIndex == doc.LockIndicators.CapsLockKeyIndex)
-                                  ?? AllKeys.First(k => k.BufferIndex == 2);
-            EnableScrollLockIndicator = doc.LockIndicators.EnableScrollLockIndicator;
-            ScrollLockColorHex = doc.LockIndicators.ScrollLockColor.ToHex();
-            SelectedScrollLockKey = AllKeys.FirstOrDefault(k => k.BufferIndex == doc.LockIndicators.ScrollLockKeyIndex)
-                                    ?? AllKeys.First(k => k.BufferIndex == 84);
+            if (snap.WindowsSnapshot is not null)
+                WindowsSnapshot = snap.WindowsSnapshot;
 
-            IdleDimEnabled = doc.IdleDim.Enabled;
-            IdleDimMinutes = Math.Clamp(doc.IdleDim.IdleMinutes, 1, 60);
-            IdleDimBrightnessLevel = Math.Clamp(doc.IdleDim.IdleBrightnessLevel, 0, 2);
+            IsWindowsTransparencyEnabled = snap.IsWindowsTransparencyEnabled;
+            if (prevTransparency != IsWindowsTransparencyEnabled)
+                OnPropertyChanged(nameof(MicaStatusSubtitle));
 
-            NightScheduleEnabled = doc.NightSchedule.Enabled;
-            NightStartHour = Math.Clamp(doc.NightSchedule.StartHour, 0, 23);
-            NightEndHour = Math.Clamp(doc.NightSchedule.EndHour, 0, 23);
-            NightBrightnessLevel = Math.Clamp(doc.NightSchedule.NightBrightnessLevel, 0, 2);
+            // Update detected devices only if changed
+            DetectedDevices.Clear();
+            foreach (var d in snap.DetectedDevices)
+                DetectedDevices.Add(d);
 
-            GlobalHotkeysEnabled = doc.Hotkeys.Enabled;
+            // Update diagnostic logs cleanly
+            DiagnosticLogs.Clear();
+            foreach (var l in snap.DiagnosticLogs)
+                DiagnosticLogs.Add(l);
 
-            KeyBlockerFeatureEnabled = doc.KeyBlocker.FeatureEnabled;
-            IsKeyBlockerLocked = doc.KeyBlocker.FeatureEnabled && doc.KeyBlocker.IsLocked;
+            ApplyDocumentToProperties(_document, updatePerKeyEditor: !HasUnsavedPerKeyChanges);
+            UpdateWindowsSnapshotSummary();
 
-            var savedBlocked = new HashSet<int>(doc.KeyBlocker.BlockedVirtualKeys);
-            BlockableKeys.Clear();
+            if (snap.LiveDeckColors.Count > 0)
+            {
+                foreach (var kc in LiveDeckKeyCaps)
+                    kc.Color = snap.LiveDeckColors.TryGetValue(kc.BufferIndex, out var c) ? c : RgbColor.Black;
+            }
+            else
+            {
+                SyncLiveDeckPreviewLocal();
+            }
+        }
+        finally
+        {
+            _suppressSend = false;
+        }
+
+        if (prevTransparency != IsWindowsTransparencyEnabled ||
+            prevTheme != CurrentThemePreference ||
+            (ThemeIndex == 0 && prevLightMode != WindowsSnapshot.AppsUseLightTheme))
+        {
+            ThemeChangeRequested?.Invoke(CurrentThemePreference);
+        }
+    }
+
+    private void ApplyDocumentToProperties(AppStateDocument doc, bool updatePerKeyEditor)
+    {
+        LightingEnabled = doc.ActiveState.Enabled;
+        SelectedMode = Modes.FirstOrDefault(m => m.Mode == doc.ActiveState.Mode) ?? Modes[0];
+        Brightness = Math.Clamp(doc.ActiveState.Brightness, 0, 5);
+        Speed = Math.Clamp(doc.ActiveState.Speed, 1, 5);
+        SleepIndex = Math.Clamp(doc.ActiveState.Sleep - 1, 0, 4);
+        RainbowColors = doc.ActiveState.RainbowColors;
+        SetColorRgb(doc.ActiveState.SolidColor);
+
+        if (updatePerKeyEditor && doc.ActiveState.PerKeyColors.Count > 0)
+        {
+            foreach (var kc in KeyCaps)
+                kc.Color = doc.ActiveState.PerKeyColors.TryGetValue(kc.BufferIndex, out var c) ? c : RgbColor.Black;
+        }
+
+        EnableWindowsSync = doc.WindowsSync.EnableWindowsSync;
+        MirrorDynamicLightingSettings = doc.WindowsSync.MirrorDynamicLightingSettings;
+        OnPropertyChanged(nameof(SyncModeIndex));
+        TurnOffOnLock = doc.WindowsSync.TurnOffOnLock;
+        LockBrightnessLevel = Math.Clamp(doc.WindowsSync.LockBrightnessLevel, 0, 2);
+        TurnOffOnSleep = doc.WindowsSync.TurnOffOnSleep;
+
+        EnableCapsLockIndicator = doc.LockIndicators.EnableCapsLockIndicator;
+        CapsLockColorHex = doc.LockIndicators.CapsLockColor.ToHex();
+        SelectedCapsLockKey = AllKeys.FirstOrDefault(k => k.BufferIndex == doc.LockIndicators.CapsLockKeyIndex)
+                              ?? AllKeys.First(k => k.BufferIndex == 2);
+        EnableScrollLockIndicator = doc.LockIndicators.EnableScrollLockIndicator;
+        ScrollLockColorHex = doc.LockIndicators.ScrollLockColor.ToHex();
+        SelectedScrollLockKey = AllKeys.FirstOrDefault(k => k.BufferIndex == doc.LockIndicators.ScrollLockKeyIndex)
+                                ?? AllKeys.First(k => k.BufferIndex == 84);
+
+        IdleDimEnabled = doc.IdleDim.Enabled;
+        IdleDimMinutes = Math.Clamp(doc.IdleDim.IdleMinutes, 1, 60);
+        IdleDimBrightnessLevel = Math.Clamp(doc.IdleDim.IdleBrightnessLevel, 0, 2);
+
+        NightScheduleEnabled = doc.NightSchedule.Enabled;
+        NightStartHour = Math.Clamp(doc.NightSchedule.StartHour, 0, 23);
+        NightEndHour = Math.Clamp(doc.NightSchedule.EndHour, 0, 23);
+        NightBrightnessLevel = Math.Clamp(doc.NightSchedule.NightBrightnessLevel, 0, 2);
+
+        GlobalHotkeysEnabled = doc.Hotkeys.Enabled;
+
+        KeyBlockerFeatureEnabled = doc.KeyBlocker.FeatureEnabled;
+        IsKeyBlockerLocked = doc.KeyBlocker.FeatureEnabled && doc.KeyBlocker.IsLocked;
+
+        var savedBlocked = new HashSet<int>(doc.KeyBlocker.BlockedVirtualKeys);
+        if (BlockableKeys.Count == 0)
+        {
             foreach (var opt in KeyBlockerService.SupportedKeys)
             {
-                var item = new BlockableKeyItemViewModel(opt, savedBlocked.Contains(opt.VirtualKeyCode))
+                BlockableKeys.Add(new BlockableKeyItemViewModel(opt, savedBlocked.Contains(opt.VirtualKeyCode))
                 {
                     SelectionChangedCallback = OnBlockedKeysSelectionChanged
-                };
-                BlockableKeys.Add(item);
+                });
             }
-            _keyBlocker.SetBlockedKeys(savedBlocked);
-            _keyBlocker.SetActive(IsKeyBlockerLocked);
+        }
+        else
+        {
+            foreach (var item in BlockableKeys)
+                item.IsSelected = savedBlocked.Contains(item.VirtualKeyCode);
+        }
 
-            StartWithWindows = AppStateStore.IsStartWithWindowsEnabled();
-            StartMinimizedToTray = doc.Preferences.StartMinimizedToTray;
-            MinimizeToTrayOnClose = doc.Preferences.MinimizeToTrayOnClose;
-            ThemeIndex = doc.Preferences.Theme switch { "Dark" => 1, "Light" => 2, _ => 0 };
+        StartWithWindows = AppStateStore.IsStartWithWindowsEnabled();
+        StartMinimizedToTray = doc.Preferences.StartMinimizedToTray;
+        MinimizeToTrayOnClose = doc.Preferences.MinimizeToTrayOnClose;
+        EnableMicaBackdrop = doc.Preferences.EnableMicaBackdrop;
+        IsWindowsTransparencyEnabled = DynamicLightingMapper.ReadTransparencyEnabled();
+        ThemeIndex = doc.Preferences.Theme switch { "Dark" => 1, "Light" => 2, _ => 0 };
+
+        // Preserve editor target while user is actively editing a profile
+        if (!IsEditingProfile)
+        {
+            var prevNightId = doc.NightSchedule.NightProfileId;
+            var prevNewRuleId = NewRuleProfile?.Id;
 
             Profiles.Clear();
             foreach (var p in doc.Profiles)
                 Profiles.Add(p);
 
-            SelectedNightProfile = Profiles.FirstOrDefault(p => p.Id == doc.NightSchedule.NightProfileId);
-            NewRuleProfile = Profiles.FirstOrDefault();
+            SelectedNightProfile = Profiles.FirstOrDefault(p => p.Id == prevNightId);
+            NewRuleProfile = Profiles.FirstOrDefault(p => p.Id == prevNewRuleId) ?? Profiles.FirstOrDefault();
+        }
 
-            AppRules.Clear();
-            foreach (var r in doc.AppRules)
-                AppRules.Add(r);
-        }
-        finally
-        {
-            _suppressAutoApply = false;
-        }
+        AppRules.Clear();
+        foreach (var r in doc.AppRules)
+            AppRules.Add(r);
     }
 
     private void SetColorRgb(RgbColor color)
     {
-        var prev = _suppressAutoApply;
-        _suppressAutoApply = true;
+        var prev = _suppressSend;
+        _suppressSend = true;
         try
         {
             Red = color.R;
@@ -435,7 +458,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            _suppressAutoApply = prev;
+            _suppressSend = prev;
         }
     }
 
@@ -448,156 +471,92 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CurrentBrushColor));
     }
 
-    // --- Navigation Helpers ---
+    private void UpdateWindowsSnapshotSummary()
+    {
+        WindowsAccentHex = WindowsSnapshot.SystemAccentColor.ToHex();
+        if (MirrorDynamicLightingSettings)
+        {
+            var status = WindowsSnapshot.AmbientLightingEnabled ? "On" : "Off";
+            WindowsSyncSummary =
+                $"{status} · {WindowsSnapshot.EffectType} · {WindowsSnapshot.EffectiveColor.ToHex()} · {WindowsSnapshot.BrightnessPercent}%";
+        }
+        else
+        {
+            WindowsSyncSummary = $"System accent {WindowsSnapshot.SystemAccentColor.ToHex()} · Steady";
+        }
+    }
+
+    private void SyncLiveDeckPreviewLocal()
+    {
+        if (LiveDeckKeyCaps.Count == 0) return;
+
+        var scale = LightingEnabled ? Math.Clamp(Brightness / 5.0, 0.18, 1.0) : 0.0;
+        var capsColor = RgbColor.FromHex(CapsLockColorHex, new RgbColor(255, 185, 0));
+        var scrollColor = RgbColor.FromHex(ScrollLockColorHex, new RgbColor(0, 204, 106));
+
+        for (var i = 0; i < LiveDeckKeyCaps.Count; i++)
+        {
+            var kc = LiveDeckKeyCaps[i];
+            RgbColor col;
+            if (!LightingEnabled)
+                col = RgbColor.Black;
+            else if (SelectedMode.Mode == Rk84LightMode.Custom && i < KeyCaps.Count)
+                col = KeyCaps[i].Color;
+            else if (RainbowColors)
+                col = HsvToRgb((kc.X / Rk84KeyMap.TotalUnitsWidth) * 300.0, 0.85, 1.0);
+            else
+                col = CurrentSolidColor;
+
+            if (scale < 0.999) col = col.Scale(scale);
+            if (EnableCapsLockIndicator && IsCapsLockActive && SelectedCapsLockKey?.BufferIndex == kc.BufferIndex)
+                col = capsColor;
+            if (EnableScrollLockIndicator && IsScrollLockActive && SelectedScrollLockKey?.BufferIndex == kc.BufferIndex)
+                col = scrollColor;
+
+            kc.Color = col;
+        }
+    }
+
+    // --- Navigation ---
 
     [RelayCommand]
     private void NavigateTo(string section) => NavigateRequested?.Invoke(section);
 
-    // --- Device Discovery ---
+    // --- Device & Quick Actions ---
 
     [RelayCommand]
-    public void RefreshDevices(bool autoApplyOnFind = false)
-    {
-        var all = _hidService.EnumerateDevices();
-        DetectedDevices.Clear();
-        foreach (var d in all)
-            DetectedDevices.Add(d);
-
-        var previousPath = ActiveDevice?.DevicePath;
-        var control = _hidService.FindActiveControlDevice();
-
-        ActiveDevice = control;
-        IsConnected = control is not null;
-
-        if (control is not null)
-        {
-            ConnectionTitle = control.ModelName;
-            ConnectionSubtitle = "Connected via USB-C";
-            if (previousPath != control.DevicePath)
-                Log($"Connected: {control.ModelName} [{control.VidPidHex} {control.CollectionTag}]");
-
-            if (autoApplyOnFind || previousPath != control.DevicePath)
-                ApplyEffectiveLighting();
-        }
-        else
-        {
-            ConnectionTitle = "RK84 Disconnected / Wireless";
-            ConnectionSubtitle = "Connect via USB-C to adjust live lighting. Saved layouts stay active on 2.4GHz and Bluetooth";
-            StopTransientHeartbeat();
-            _applyDebounceTimer.Stop();
-            if (previousPath is not null)
-                Log("Keyboard disconnected — entering low-power standby");
-        }
-
-        UpdateTimerStates();
-        UpdatePowerStandbyState();
-        OnPropertyChanged(nameof(TrayTooltip));
-    }
-
-    // --- Tray / Global Hotkey Actions ---
+    public void RefreshDevices()
+        => _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.RefreshDevices });
 
     [RelayCommand]
     public void ToggleLighting()
-    {
-        if (EnableWindowsSync) EnableWindowsSync = false;
-        LightingEnabled = !LightingEnabled;
-    }
+        => _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.ToggleLighting });
 
     [RelayCommand]
-    public void ToggleWindowsSync() => EnableWindowsSync = !EnableWindowsSync;
+    public void ToggleWindowsSync()
+        => _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.ToggleWindowsSync });
 
     [RelayCommand]
     public void SetQuickBrightness(string levelStr)
     {
-        if (!int.TryParse(levelStr, out var level)) return;
-        level = Math.Clamp(level, 0, 5);
-        if (EnableWindowsSync) EnableWindowsSync = false;
-        LightingEnabled = level > 0;
-        Brightness = level;
-    }
-
-    public void HandleGlobalHotkey(HotkeyAction action)
-    {
-        switch (action)
-        {
-            case HotkeyAction.ToggleLighting:
-                ToggleLighting();
-                Log("Hotkey: toggled keyboard lighting");
-                break;
-            case HotkeyAction.BrightnessUp:
-                if (EnableWindowsSync) EnableWindowsSync = false;
-                LightingEnabled = true;
-                Brightness = Math.Clamp(Brightness + 1, 1, 5);
-                Log($"Hotkey: brightness {Brightness * 20}%");
-                break;
-            case HotkeyAction.BrightnessDown:
-                if (EnableWindowsSync) EnableWindowsSync = false;
-                Brightness = Math.Clamp(Brightness - 1, 0, 5);
-                LightingEnabled = Brightness > 0;
-                Log($"Hotkey: brightness {Brightness * 20}%");
-                break;
-            case HotkeyAction.CycleProfile:
-                if (Profiles.Count > 0)
-                {
-                    _cycleProfileIndex = (_cycleProfileIndex + 1) % Profiles.Count;
-                    ApplyProfile(Profiles[_cycleProfileIndex]);
-                    Log($"Hotkey: switched to profile '{Profiles[_cycleProfileIndex].Name}'");
-                }
-                break;
-            case HotkeyAction.ToggleKeyBlocker:
-                ToggleKeyBlockerLock();
-                break;
-        }
+        if (int.TryParse(levelStr, out var level))
+            _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.SetQuickBrightness, IntValue = Math.Clamp(level, 0, 5) });
     }
 
     [RelayCommand]
     public void ToggleKeyBlockerLock()
     {
         if (!KeyBlockerFeatureEnabled) return;
-        IsKeyBlockerLocked = !IsKeyBlockerLocked;
+        _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.ToggleKeyBlocker });
     }
 
-    partial void OnKeyBlockerFeatureEnabledChanged(bool value)
-    {
-        if (_isInitializing) return;
-        if (!value && IsKeyBlockerLocked)
-            IsKeyBlockerLocked = false;
-        KeyBlockerHotkeyChanged?.Invoke(value);
-        SavePreferencesToDisk();
-        UpdateAutomationBanner();
-    }
-
-    partial void OnIsKeyBlockerLockedChanged(bool value)
-    {
-        var active = KeyBlockerFeatureEnabled && value;
-        _keyBlocker.SetActive(active);
-        if (_isInitializing) return;
-        SavePreferencesToDisk();
-        UpdateAutomationBanner();
-        var activeNames = string.Join(", ", BlockableKeys.Where(k => k.IsSelected).Select(k => k.Label));
-        LastSendStatus = active
-            ? $"Keys blocked ({(string.IsNullOrEmpty(activeNames) ? "none" : activeNames)})"
-            : "Keys unlocked";
-        Log(active ? $"Key blocker ON: {activeNames}" : "Key blocker OFF");
-    }
-
-    private void OnBlockedKeysSelectionChanged()
-    {
-        if (_isInitializing) return;
-        var selected = BlockableKeys.Where(k => k.IsSelected).Select(k => k.VirtualKeyCode).ToList();
-        _keyBlocker.SetBlockedKeys(selected);
-        SavePreferencesToDisk();
-        UpdateAutomationBanner();
-    }
-
-    // --- Lighting Property Change Hooks ---
+    // --- Lighting Property Hooks ---
 
     partial void OnLightingEnabledChanged(bool value)
     {
-        OnPropertyChanged(nameof(TrayTooltip));
-        SyncLiveDeckPreview();
-        if (_isInitializing || _suppressAutoApply) return;
-        if (EnableWindowsSync) EnableWindowsSync = false;
+        SyncLiveDeckPreviewLocal();
+        if (_isInitializing || _suppressSend) return;
+        DisableWindowsSyncLocally();
         ScheduleManualApply();
     }
 
@@ -606,42 +565,40 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowColorControls));
         OnPropertyChanged(nameof(ShowSpeedControls));
         OnPropertyChanged(nameof(ShowRainbowToggle));
-        SyncLiveDeckPreview();
-
-        if (_isInitializing || _suppressAutoApply) return;
-        if (EnableWindowsSync) EnableWindowsSync = false;
+        SyncLiveDeckPreviewLocal();
+        if (_isInitializing || _suppressSend) return;
+        DisableWindowsSyncLocally();
         ScheduleManualApply();
     }
 
     partial void OnBrightnessChanged(int value)
     {
         OnPropertyChanged(nameof(BrightnessDisplay));
-        OnPropertyChanged(nameof(TrayTooltip));
-        SyncLiveDeckPreview();
-        if (_isInitializing || _suppressAutoApply) return;
-        if (EnableWindowsSync) EnableWindowsSync = false;
+        SyncLiveDeckPreviewLocal();
+        if (_isInitializing || _suppressSend) return;
+        DisableWindowsSyncLocally();
         ScheduleManualApply();
     }
 
     partial void OnSpeedChanged(int value)
     {
-        if (_isInitializing || _suppressAutoApply) return;
-        if (EnableWindowsSync) EnableWindowsSync = false;
+        if (_isInitializing || _suppressSend) return;
+        DisableWindowsSyncLocally();
         ScheduleManualApply();
     }
 
     partial void OnSleepIndexChanged(int value)
     {
-        if (_isInitializing || _suppressAutoApply) return;
+        if (_isInitializing || _suppressSend) return;
         ScheduleManualApply();
     }
 
     partial void OnRainbowColorsChanged(bool value)
     {
         OnPropertyChanged(nameof(ShowColorControls));
-        SyncLiveDeckPreview();
-        if (_isInitializing || _suppressAutoApply) return;
-        if (EnableWindowsSync) EnableWindowsSync = false;
+        SyncLiveDeckPreviewLocal();
+        if (_isInitializing || _suppressSend) return;
+        DisableWindowsSyncLocally();
         ScheduleManualApply();
     }
 
@@ -651,25 +608,33 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnRgbSliderChanged()
     {
-        if (_isInitializing || _suppressAutoApply) return;
+        if (_isInitializing || _suppressSend) return;
         HexColor = CurrentSolidColor.ToHex();
         OnPropertyChanged(nameof(CurrentSolidColor));
-        SyncLiveDeckPreview();
-        if (EnableWindowsSync) EnableWindowsSync = false;
+        SyncLiveDeckPreviewLocal();
+        DisableWindowsSyncLocally();
         ScheduleManualApply();
+    }
+
+    private void DisableWindowsSyncLocally()
+    {
+        if (!EnableWindowsSync) return;
+        var prev = _suppressSend;
+        _suppressSend = true;
+        EnableWindowsSync = false;
+        _suppressSend = prev;
     }
 
     [RelayCommand]
     private void SelectSwatch(string hex)
     {
         var rgb = RgbColor.FromHex(hex);
-        _suppressAutoApply = true;
+        _suppressSend = true;
         SetColorRgb(rgb);
         RainbowColors = false;
-        _suppressAutoApply = false;
-        SyncLiveDeckPreview();
-
-        if (EnableWindowsSync) EnableWindowsSync = false;
+        EnableWindowsSync = false;
+        _suppressSend = false;
+        SyncLiveDeckPreviewLocal();
         ScheduleManualApply();
     }
 
@@ -678,12 +643,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrWhiteSpace(hexInput)) return;
         var rgb = RgbColor.FromHex(hexInput, CurrentSolidColor);
-        _suppressAutoApply = true;
+        _suppressSend = true;
         SetColorRgb(rgb);
         RainbowColors = false;
-        _suppressAutoApply = false;
-        SyncLiveDeckPreview();
-        if (EnableWindowsSync) EnableWindowsSync = false;
+        EnableWindowsSync = false;
+        _suppressSend = false;
+        SyncLiveDeckPreviewLocal();
         ScheduleManualApply();
     }
 
@@ -691,13 +656,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void UseWindowsAccentForManual()
     {
         var accent = DynamicLightingMapper.ReadSystemAccentColor();
-        _suppressAutoApply = true;
+        _suppressSend = true;
         SetColorRgb(accent);
         RainbowColors = false;
-        _suppressAutoApply = false;
-        SyncLiveDeckPreview();
-        if (EnableWindowsSync) EnableWindowsSync = false;
+        EnableWindowsSync = false;
+        _suppressSend = false;
+        SyncLiveDeckPreviewLocal();
         ScheduleManualApply();
+    }
+
+    private void ScheduleManualApply()
+    {
+        _applyDebounceTimer.Stop();
+        _applyDebounceTimer.Start();
+    }
+
+    private void SendManualStateCommand()
+    {
+        _ipcClient.SendCommand(new IpcCommand
+        {
+            Type = IpcCommandType.ApplyManualState,
+            LightingState = BuildCurrentStateFromUi()
+        });
     }
 
     // --- Per-Key Studio ---
@@ -751,10 +731,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         if (SelectedMode.Mode == Rk84LightMode.Custom)
-            SyncLiveDeckPreview();
+            SyncLiveDeckPreviewLocal();
 
-        if (LivePreviewPerKey && ActiveDevice is not null)
-            SendPerKeyTransientPreview();
+        if (LivePreviewPerKey && IsConnected)
+            SendPerKeyPreviewCommand();
     }
 
     [RelayCommand]
@@ -778,87 +758,86 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         HasUnsavedPerKeyChanges = true;
         if (SelectedMode.Mode == Rk84LightMode.Custom)
-            SyncLiveDeckPreview();
+            SyncLiveDeckPreviewLocal();
 
-        if (LivePreviewPerKey && ActiveDevice is not null)
-            SendPerKeyTransientPreview();
+        if (LivePreviewPerKey && IsConnected)
+            SendPerKeyPreviewCommand();
+    }
+
+    private void SendPerKeyPreviewCommand()
+    {
+        _ipcClient.SendCommand(new IpcCommand
+        {
+            Type = IpcCommandType.SendPerKeyPreview,
+            PerKeyColors = KeyCaps.ToDictionary(k => k.BufferIndex, k => k.Color),
+            IntValue = Brightness
+        });
     }
 
     [RelayCommand]
     private void SavePerKeyToKeyboard()
     {
-        StopTransientHeartbeat();
-        if (EnableWindowsSync) EnableWindowsSync = false;
-
-        _suppressAutoApply = true;
+        _suppressSend = true;
+        EnableWindowsSync = false;
         SelectedMode = Modes.First(m => m.Mode == Rk84LightMode.Custom);
         LightingEnabled = true;
-        _suppressAutoApply = false;
+        _suppressSend = false;
 
-        var state = BuildCurrentStateFromUi();
-        SaveStateToDisk(state);
-        SyncLiveDeckPreview();
+        HasUnsavedPerKeyChanges = false;
+        SyncLiveDeckPreviewLocal();
 
-        if (ActiveDevice is null)
+        _ipcClient.SendCommand(new IpcCommand
         {
-            LastSendStatus = "Saved locally — connect USB-C to write to keyboard";
-            HasUnsavedPerKeyChanges = false;
-            return;
-        }
-
-        var result = _hidService.SendLightingState(ActiveDevice, state);
-        if (result.Success)
-        {
-            HasUnsavedPerKeyChanges = false;
-            LastSendStatus = $"Saved 84-key layout to keyboard ({result.PacketsSent} packets)";
-            Log($"Saved persistent per-key layout ({result.PacketsSent} packets)");
-            ReapplyLockKeyOverlayIfNeeded();
-        }
-        else
-        {
-            LastSendStatus = $"HID error: {result.ErrorMessage}";
-            Log($"Error: {result.ErrorMessage}");
-        }
+            Type = IpcCommandType.SavePerKeyToKeyboard,
+            LightingState = BuildCurrentStateFromUi()
+        });
     }
 
-    private void SendPerKeyTransientPreview()
+    // --- Windows Sync / Lock Indicators / Automations / Preferences Hooks ---
+
+    partial void OnEnableWindowsSyncChanged(bool value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+    partial void OnMirrorDynamicLightingSettingsChanged(bool value)
     {
-        if (ActiveDevice is null) return;
-        var map = KeyCaps.ToDictionary(k => k.BufferIndex, k => k.Color);
-        ApplyLockKeyColorsToFrame(map);
-        var scale = Math.Clamp(Brightness / 5.0, 0.2, 1.0);
-        var res = _hidService.SendTransientPerKey(ActiveDevice, map, scale);
-        if (res.Success)
-            LastSendStatus = "Live preview active — save to persist";
+        OnPropertyChanged(nameof(SyncModeIndex));
+        UpdateWindowsSnapshotSummary();
+        if (!_isInitializing && !_suppressSend) PushConfigUpdate();
+    }
+    partial void OnTurnOffOnLockChanged(bool value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+    partial void OnLockBrightnessLevelChanged(int value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+    partial void OnTurnOffOnSleepChanged(bool value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+
+    partial void OnEnableCapsLockIndicatorChanged(bool value) { SyncLiveDeckPreviewLocal(); if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+    partial void OnCapsLockColorHexChanged(string value) { if (IsValidHexColor(value)) { SyncLiveDeckPreviewLocal(); if (!_isInitializing && !_suppressSend) PushConfigUpdate(); } }
+    partial void OnSelectedCapsLockKeyChanged(Rk84KeyDefinition value) { SyncLiveDeckPreviewLocal(); if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+    partial void OnEnableScrollLockIndicatorChanged(bool value) { SyncLiveDeckPreviewLocal(); if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+    partial void OnScrollLockColorHexChanged(string value) { if (IsValidHexColor(value)) { SyncLiveDeckPreviewLocal(); if (!_isInitializing && !_suppressSend) PushConfigUpdate(); } }
+    partial void OnSelectedScrollLockKeyChanged(Rk84KeyDefinition value) { SyncLiveDeckPreviewLocal(); if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+
+    partial void OnIdleDimEnabledChanged(bool value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+    partial void OnIdleDimMinutesChanged(int value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+    partial void OnIdleDimBrightnessLevelChanged(int value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+
+    partial void OnNightScheduleEnabledChanged(bool value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+    partial void OnNightStartHourChanged(int value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+    partial void OnNightEndHourChanged(int value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+    partial void OnNightBrightnessLevelChanged(int value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+    partial void OnSelectedNightProfileChanged(SavedLightingProfile? value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+
+    partial void OnGlobalHotkeysEnabledChanged(bool value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+
+    partial void OnKeyBlockerFeatureEnabledChanged(bool value)
+    {
+        if (_isInitializing || _suppressSend) return;
+        if (!value && IsKeyBlockerLocked)
+            IsKeyBlockerLocked = false;
+        PushConfigUpdate();
     }
 
-    // --- Lock Key Indicators (Caps Lock & Scroll Lock) ---
+    partial void OnIsKeyBlockerLockedChanged(bool value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
 
-    partial void OnEnableCapsLockIndicatorChanged(bool value) => OnLockIndicatorConfigChanged(IsCapsLockActive);
-    partial void OnCapsLockColorHexChanged(string value)
+    private void OnBlockedKeysSelectionChanged()
     {
-        if (IsValidHexColor(value)) OnLockIndicatorConfigChanged(EnableCapsLockIndicator && IsCapsLockActive);
-    }
-    partial void OnSelectedCapsLockKeyChanged(Rk84KeyDefinition value) => OnLockIndicatorConfigChanged(EnableCapsLockIndicator && IsCapsLockActive);
-    partial void OnEnableScrollLockIndicatorChanged(bool value) => OnLockIndicatorConfigChanged(IsScrollLockActive);
-    partial void OnScrollLockColorHexChanged(string value)
-    {
-        if (IsValidHexColor(value)) OnLockIndicatorConfigChanged(EnableScrollLockIndicator && IsScrollLockActive);
-    }
-    partial void OnSelectedScrollLockKeyChanged(Rk84KeyDefinition value) => OnLockIndicatorConfigChanged(EnableScrollLockIndicator && IsScrollLockActive);
-
-    private static bool IsValidHexColor(string? hex)
-    {
-        if (string.IsNullOrWhiteSpace(hex)) return false;
-        var span = hex.AsSpan().Trim();
-        if (span.StartsWith("#")) span = span[1..];
-        if (span.Length != 6) return false;
-        foreach (var ch in span)
-        {
-            var ok = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
-            if (!ok) return false;
-        }
-        return true;
+        if (!_isInitializing && !_suppressSend) PushConfigUpdate();
     }
 
     [RelayCommand]
@@ -867,215 +846,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void SelectScrollColorSwatch(string hex) => ScrollLockColorHex = hex;
 
-    private void OnLockIndicatorConfigChanged(bool indicatorIsCurrentlyActive)
-    {
-        if (_isInitializing) return;
-        SavePreferencesToDisk();
-        UpdateTimerStates();
-        SyncLiveDeckPreview();
-
-        if (ShouldUseContinuousZeroFlickerFrame)
-        {
-            // Seamless in-place update without any hardware mode reset
-            SendLiveCompositeFrame();
-        }
-        else if (indicatorIsCurrentlyActive && HasActiveLockIndicatorOverlay)
-        {
-            SendLiveCompositeFrame();
-        }
-        else if (!HasActiveLockIndicatorOverlay && _transientActive && !EnableWindowsSync)
-        {
-            StopTransientHeartbeat();
-            ApplyEffectiveLighting();
-        }
-    }
-
-    private bool HasActiveLockIndicatorOverlay =>
-        (EnableCapsLockIndicator && IsCapsLockActive) ||
-        (EnableScrollLockIndicator && IsScrollLockActive);
-
-    /// <summary>
-    /// Keeps the RK84 smoothly inside its double-buffered transient 0x06 frame mode while a lock indicator
-    /// is enabled on a static/per-key layout, eliminating hardware mode-switch flicker on Caps/Scroll Lock toggles.
-    /// </summary>
-    private bool ShouldUseContinuousZeroFlickerFrame =>
-        (EnableCapsLockIndicator || EnableScrollLockIndicator) &&
-        !RainbowColors &&
-        (SelectedMode.Mode == Rk84LightMode.Steady || SelectedMode.Mode == Rk84LightMode.Custom);
-
-    private void PollLockKeys()
-    {
-        var caps = LockKeyMonitor.IsCapsLockOn();
-        var scroll = LockKeyMonitor.IsScrollLockOn();
-
-        var capsChanged = caps != _lastCapsState;
-        var scrollChanged = scroll != _lastScrollState;
-
-        if (!capsChanged && !scrollChanged)
-            return;
-
-        _lastCapsState = caps;
-        _lastScrollState = scroll;
-        IsCapsLockActive = caps;
-        IsScrollLockActive = scroll;
-
-        SyncLiveDeckPreview();
-
-        // Strictly isolate each lock key: pressing a disabled indicator key never touches the keyboard
-        var enabledIndicatorChanged =
-            (capsChanged && EnableCapsLockIndicator) ||
-            (scrollChanged && EnableScrollLockIndicator);
-
-        if (!enabledIndicatorChanged)
-            return;
-
-        if (ShouldUseContinuousZeroFlickerFrame || HasActiveLockIndicatorOverlay)
-        {
-            SendLiveCompositeFrame();
-        }
-        else if (_transientActive)
-        {
-            StopTransientHeartbeat();
-            ApplyEffectiveLighting();
-        }
-    }
-
-    private void ApplyLockKeyColorsToFrame(Dictionary<int, RgbColor> frame)
-    {
-        if (EnableCapsLockIndicator && IsCapsLockActive && SelectedCapsLockKey is not null)
-            frame[SelectedCapsLockKey.BufferIndex] = RgbColor.FromHex(CapsLockColorHex, new RgbColor(255, 185, 0));
-
-        if (EnableScrollLockIndicator && IsScrollLockActive && SelectedScrollLockKey is not null)
-            frame[SelectedScrollLockKey.BufferIndex] = RgbColor.FromHex(ScrollLockColorHex, new RgbColor(0, 204, 106));
-    }
-
-    private Dictionary<int, RgbColor> BuildBaseKeyFrameForOverlay()
-    {
-        var frame = new Dictionary<int, RgbColor>(Rk84KeyMap.Keys.Count);
-
-        if (SelectedMode.Mode == Rk84LightMode.Custom)
-        {
-            foreach (var kc in KeyCaps)
-                frame[kc.BufferIndex] = LightingEnabled ? kc.Color : RgbColor.Black;
-        }
-        else if (!LightingEnabled)
-        {
-            foreach (var k in Rk84KeyMap.Keys)
-                frame[k.BufferIndex] = RgbColor.Black;
-        }
-        else if (RainbowColors)
-        {
-            // Clean spectrum sweep across columns for preview & indicator background
-            foreach (var k in Rk84KeyMap.Keys)
-            {
-                var hue = (k.X / Rk84KeyMap.TotalUnitsWidth) * 300.0;
-                frame[k.BufferIndex] = HsvToRgb(hue, 0.85, 1.0);
-            }
-        }
-        else
-        {
-            var col = CurrentSolidColor;
-            foreach (var k in Rk84KeyMap.Keys)
-                frame[k.BufferIndex] = col;
-        }
-
-        return frame;
-    }
-
-    private void SendLiveCompositeFrame()
-    {
-        if (_isLocked || _isSuspended || _isIdleDimmed || ActiveDevice is null)
-            return;
-
-        var frame = BuildBaseKeyFrameForOverlay();
-        var scale = LightingEnabled ? Math.Clamp(Brightness / 5.0, 0.2, 1.0) : 0.0;
-        if (scale < 0.999)
-        {
-            foreach (var key in frame.Keys.ToList())
-                frame[key] = frame[key].Scale(scale);
-        }
-
-        // Indicator LEDs stay bright and clearly visible even when deck is dim/off
-        ApplyLockKeyColorsToFrame(frame);
-
-        _lastTransientFrame = frame;
-        _lastTransientScale = 1.0;
-
-        var res = _hidService.SendTransientPerKey(ActiveDevice, frame, 1.0);
-        if (res.Success)
-        {
-            _transientActive = true;
-            _transientHeartbeatTimer.Start();
-        }
-    }
-
-    private void ReapplyLockKeyOverlayIfNeeded()
-    {
-        if (ShouldUseContinuousZeroFlickerFrame || HasActiveLockIndicatorOverlay)
-            SendLiveCompositeFrame();
-    }
-
-    private void SyncLiveDeckPreview()
-    {
-        if (!_isWindowVisible || LiveDeckKeyCaps.Count == 0) return;
-
-        var frame = BuildBaseKeyFrameForOverlay();
-        var scale = LightingEnabled ? Math.Clamp(Brightness / 5.0, 0.18, 1.0) : 0.0;
-        if (scale < 0.999)
-        {
-            foreach (var key in frame.Keys.ToList())
-                frame[key] = frame[key].Scale(scale);
-        }
-
-        ApplyLockKeyColorsToFrame(frame);
-
-        foreach (var kc in LiveDeckKeyCaps)
-        {
-            kc.Color = frame.TryGetValue(kc.BufferIndex, out var c) ? c : RgbColor.Black;
-        }
-    }
-
-    // --- Windows 11 Integration ---
-
-    partial void OnEnableWindowsSyncChanged(bool value)
-    {
-        OnPropertyChanged(nameof(TrayTooltip));
-        if (_isInitializing) return;
-        SavePreferencesToDisk();
-        if (value)
-            ApplyEffectiveLighting();
-        else
-            StopTransientHeartbeat();
-    }
-
-    partial void OnMirrorDynamicLightingSettingsChanged(bool value)
-    {
-        OnPropertyChanged(nameof(SyncModeIndex));
-        if (_isInitializing) return;
-        SavePreferencesToDisk();
-        UpdateWindowsSnapshotSummary();
-        if (EnableWindowsSync) ApplyEffectiveLighting();
-    }
-
-    partial void OnTurnOffOnLockChanged(bool value) { if (!_isInitializing) SavePreferencesToDisk(); }
-    partial void OnLockBrightnessLevelChanged(int value) { if (!_isInitializing) SavePreferencesToDisk(); }
-    partial void OnTurnOffOnSleepChanged(bool value) { if (!_isInitializing) SavePreferencesToDisk(); }
-
     [RelayCommand]
     private void SyncWithWindowsNow()
-    {
-        WindowsSnapshot = DynamicLightingMapper.ReadCurrentSnapshot();
-        UpdateWindowsSnapshotSummary();
-        EnableWindowsSync = true;
-        ApplyEffectiveLighting();
-    }
+        => _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.SyncWithWindowsNow });
 
     [RelayCommand]
     private void SwitchToManualMode()
-    {
-        EnableWindowsSync = false;
-        StopTransientHeartbeat();
-    }
+        => _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.SwitchToManualMode });
 
     [RelayCommand]
     private void OpenWindowsDynamicLightingSettings()
@@ -1084,74 +861,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             Process.Start(new ProcessStartInfo("ms-settings:personalization-lighting") { UseShellExecute = true });
         }
-        catch (Exception ex)
-        {
-            Log($"Unable to open Windows Settings: {ex.Message}");
-        }
-    }
-
-    private void HandleWindowsSnapshotChanged(DynamicLightingSnapshot snap)
-    {
-        WindowsSnapshot = snap;
-        UpdateWindowsSnapshotSummary();
-
-        if (ThemeIndex == 0)
-            ThemeChangeRequested?.Invoke("System");
-
-        if (IsConnected && EnableWindowsSync && !_isLocked && !_isSuspended && !_isIdleDimmed)
-            ApplyEffectiveLighting();
-    }
-
-    private void UpdateWindowsSnapshotSummary()
-    {
-        WindowsAccentHex = WindowsSnapshot.SystemAccentColor.ToHex();
-        if (MirrorDynamicLightingSettings)
-        {
-            var status = WindowsSnapshot.AmbientLightingEnabled ? "On" : "Off";
-            WindowsSyncSummary =
-                $"{status} · {WindowsSnapshot.EffectType} · {WindowsSnapshot.EffectiveColor.ToHex()} · {WindowsSnapshot.BrightnessPercent}%";
-        }
-        else
-        {
-            WindowsSyncSummary = $"System accent {WindowsSnapshot.SystemAccentColor.ToHex()} · Steady";
-        }
-    }
-
-    // --- Automation Tick (Idle Auto-Dim, Night Schedule, Per-App Auto-Profiles) ---
-
-    partial void OnIdleDimEnabledChanged(bool value)
-    {
-        if (_isInitializing) return;
-        SavePreferencesToDisk();
-        UpdateTimerStates();
-        if (!value && _isIdleDimmed)
-        {
-            _isIdleDimmed = false;
-            ApplyEffectiveLighting();
-        }
-    }
-
-    partial void OnIdleDimMinutesChanged(int value) { if (!_isInitializing) SavePreferencesToDisk(); }
-    partial void OnIdleDimBrightnessLevelChanged(int value) { if (!_isInitializing) SavePreferencesToDisk(); }
-
-    partial void OnNightScheduleEnabledChanged(bool value)
-    {
-        if (_isInitializing) return;
-        SavePreferencesToDisk();
-        UpdateTimerStates();
-        EvaluateNightSchedule(forceReapply: true);
-    }
-
-    partial void OnNightStartHourChanged(int value) { if (!_isInitializing) { SavePreferencesToDisk(); EvaluateNightSchedule(forceReapply: true); } }
-    partial void OnNightEndHourChanged(int value) { if (!_isInitializing) { SavePreferencesToDisk(); EvaluateNightSchedule(forceReapply: true); } }
-    partial void OnNightBrightnessLevelChanged(int value) { if (!_isInitializing) { SavePreferencesToDisk(); EvaluateNightSchedule(forceReapply: true); } }
-    partial void OnSelectedNightProfileChanged(SavedLightingProfile? value) { if (!_isInitializing) { SavePreferencesToDisk(); EvaluateNightSchedule(forceReapply: true); } }
-
-    partial void OnGlobalHotkeysEnabledChanged(bool value)
-    {
-        if (_isInitializing) return;
-        SavePreferencesToDisk();
-        HotkeysEnabledChanged?.Invoke(value);
+        catch { }
     }
 
     [RelayCommand]
@@ -1170,9 +880,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Enabled = true
         });
         NewRuleProcessName = string.Empty;
-        SavePreferencesToDisk();
-        UpdateTimerStates();
-        Log($"Added app rule: {proc} -> {NewRuleProfile.Name}");
+        PushConfigUpdate();
     }
 
     [RelayCommand]
@@ -1180,365 +888,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (rule is null) return;
         AppRules.Remove(rule);
-        SavePreferencesToDisk();
-        UpdateTimerStates();
+        PushConfigUpdate();
     }
 
     public string GetProfileNameById(string? id)
         => Profiles.FirstOrDefault(p => p.Id == id)?.Name ?? "Dim current lighting";
 
-    private void TickAutomations()
-    {
-        if (_isLocked || _isSuspended) return;
-
-        // 1. Idle Auto-Dim
-        if (IdleDimEnabled)
-        {
-            var idle = IdleTimeMonitor.GetSystemIdleTime();
-            var threshold = TimeSpan.FromMinutes(Math.Clamp(IdleDimMinutes, 1, 60));
-            if (!_isIdleDimmed && idle >= threshold)
-            {
-                _isIdleDimmed = true;
-                ApplyDimOverride(IdleDimBrightnessLevel, $"Idle for {IdleDimMinutes}m");
-                UpdateAutomationBanner();
-                return;
-            }
-            if (_isIdleDimmed && idle < TimeSpan.FromSeconds(3))
-            {
-                _isIdleDimmed = false;
-                Log("Input detected — restoring lighting from idle dim");
-                ApplyEffectiveLighting();
-                UpdateAutomationBanner();
-            }
-        }
-
-        if (_isIdleDimmed) return;
-
-        // 2. Per-App Auto-Profiles
-        if (AppRules.Count > 0)
-        {
-            var activeProc = ForegroundAppMonitor.GetActiveProcessName();
-            var matched = string.IsNullOrWhiteSpace(activeProc)
-                ? null
-                : AppRules.FirstOrDefault(r =>
-                    r.Enabled && string.Equals(r.ProcessName, activeProc, StringComparison.OrdinalIgnoreCase));
-
-            if (matched is not null && matched.Id != _activeAppRuleId)
-            {
-                var targetProfile = Profiles.FirstOrDefault(p => p.Id == matched.ProfileId);
-                if (targetProfile is not null)
-                {
-                    if (_activeAppRuleId is null)
-                    {
-                        _stateBeforeAppRule = BuildCurrentStateFromUi();
-                        _windowsSyncBeforeAppRule = EnableWindowsSync;
-                    }
-                    _activeAppRuleId = matched.Id;
-                    ApplyProfileStateTransiently(targetProfile.State, $"App rule: {matched.ProcessName} -> {targetProfile.Name}");
-                    UpdateAutomationBanner();
-                }
-            }
-            else if (matched is null && _activeAppRuleId is not null)
-            {
-                _activeAppRuleId = null;
-                if (_windowsSyncBeforeAppRule)
-                {
-                    _suppressAutoApply = true;
-                    EnableWindowsSync = true;
-                    _suppressAutoApply = false;
-                    ApplyEffectiveLighting();
-                }
-                else if (_stateBeforeAppRule is not null)
-                {
-                    ApplyProfileStateTransiently(_stateBeforeAppRule, "Restored lighting after leaving app");
-                }
-                _stateBeforeAppRule = null;
-                UpdateAutomationBanner();
-            }
-        }
-
-        // 3. Night Schedule
-        EvaluateNightSchedule(forceReapply: false);
-    }
-
-    private void EvaluateNightSchedule(bool forceReapply)
-    {
-        var shouldBeNight = NightScheduleEnabled &&
-                            NightScheduleEvaluator.IsWithinSchedule(DateTime.Now.TimeOfDay, NightStartHour, NightEndHour);
-
-        if (shouldBeNight == _isNightActive && !forceReapply)
-            return;
-
-        _isNightActive = shouldBeNight;
-        UpdateAutomationBanner();
-
-        if (!_isLocked && !_isSuspended && !_isIdleDimmed && _activeAppRuleId is null)
-            ApplyEffectiveLighting();
-    }
-
-    private void UpdateAutomationBanner()
-    {
-        var parts = new List<string>();
-        if (_isIdleDimmed) parts.Add($"Idle dim ({DimBrightnessOptions[Math.Clamp(IdleDimBrightnessLevel, 0, 2)]})");
-        if (_activeAppRuleId is not null)
-        {
-            var rule = AppRules.FirstOrDefault(r => r.Id == _activeAppRuleId);
-            if (rule is not null) parts.Add($"App profile active ({rule.ProcessName})");
-        }
-        if (_isNightActive) parts.Add($"Night schedule active ({NightStartHour:D2}:00–{NightEndHour:D2}:00)");
-        if (KeyBlockerFeatureEnabled && IsKeyBlockerLocked)
-        {
-            var keys = string.Join(", ", BlockableKeys.Where(k => k.IsSelected).Select(k => k.Label));
-            if (!string.IsNullOrEmpty(keys))
-                parts.Add($"Keys blocked ({keys})");
-        }
-
-        ActiveAutomationBanner = string.Join(" · ", parts);
-        OnPropertyChanged(nameof(HasActiveAutomationBanner));
-    }
-
-    private void ApplyProfileStateTransiently(Rk84LightingState target, string reason)
-    {
-        _suppressAutoApply = true;
-        try
-        {
-            LightingEnabled = target.Enabled;
-            SelectedMode = Modes.FirstOrDefault(m => m.Mode == target.Mode) ?? Modes[0];
-            Brightness = Math.Clamp(target.Brightness, 0, 5);
-            Speed = Math.Clamp(target.Speed, 1, 5);
-            RainbowColors = target.RainbowColors;
-            SetColorRgb(target.SolidColor);
-            if (target.PerKeyColors.Count > 0)
-            {
-                foreach (var kc in KeyCaps)
-                    kc.Color = target.PerKeyColors.TryGetValue(kc.BufferIndex, out var c) ? c : RgbColor.Black;
-            }
-        }
-        finally
-        {
-            _suppressAutoApply = false;
-        }
-
-        SyncLiveDeckPreview();
-        if (ActiveDevice is not null)
-        {
-            var res = _hidService.SendLightingState(ActiveDevice, target);
-            if (res.Success)
-            {
-                LastSendStatus = reason;
-                Log(reason);
-                ReapplyLockKeyOverlayIfNeeded();
-            }
-        }
-    }
-
-    private void ApplyDimOverride(int targetBrightness, string reason)
-    {
-        StopTransientHeartbeat();
-        if (ActiveDevice is null) return;
-
-        var dimState = BuildCurrentStateFromUi();
-        dimState.Brightness = Math.Clamp(targetBrightness, 0, 5);
-        dimState.Enabled = dimState.Brightness > 0;
-        _hidService.SendLightingState(ActiveDevice, dimState);
-        LastSendStatus = $"{reason} · {dimState.Brightness * 20}%";
-        Log($"{reason} -> brightness {dimState.Brightness * 20}%");
-    }
-
-    // --- Lock & Sleep Handlers ---
-
-    private void HandleSessionLock(bool locked)
-    {
-        if (!TurnOffOnLock) return;
-        _isLocked = locked;
-
-        if (locked)
-        {
-            ApplyDimOverride(LockBrightnessLevel, "PC locked");
-        }
-        else
-        {
-            Log("PC unlocked — restoring keyboard lighting");
-            ApplyEffectiveLighting();
-        }
-    }
-
-    private void HandleSystemSleep(bool sleeping)
-    {
-        if (!TurnOffOnSleep) return;
-        _isSuspended = sleeping;
-
-        if (sleeping)
-        {
-            ApplyDimOverride(0, "PC sleeping");
-        }
-        else
-        {
-            Log("PC resumed — restoring keyboard lighting");
-            ApplyEffectiveLighting();
-        }
-    }
-
-    // --- Effective Lighting Pipeline ---
-
-    private void ApplyEffectiveLighting()
-    {
-        if (_isLocked || _isSuspended || _isIdleDimmed) return;
-
-        if (_isNightActive && SelectedNightProfile is not null)
-        {
-            var nightState = SelectedNightProfile.State.Clone();
-            nightState.Brightness = Math.Min(nightState.Brightness, Math.Clamp(NightBrightnessLevel, 0, 5));
-            nightState.Enabled = nightState.Brightness > 0;
-            ApplyProfileStateTransiently(nightState, $"Night schedule · {SelectedNightProfile.Name}");
-            return;
-        }
-
-        if (EnableWindowsSync)
-            ApplyWindowsSyncToHardware();
-        else
-            ApplyManualStateToHardware();
-    }
-
-    private void ApplyWindowsSyncToHardware()
-    {
-        var mapped = DynamicLightingMapper.MapToRk84State(
-            WindowsSnapshot,
-            accentColorOnly: !MirrorDynamicLightingSettings,
-            sleepLevel: SleepIndex + 1);
-
-        if (_isNightActive)
-        {
-            mapped.Brightness = Math.Min(mapped.Brightness, Math.Clamp(NightBrightnessLevel, 0, 5));
-            mapped.Enabled = mapped.Enabled && mapped.Brightness > 0;
-        }
-
-        _suppressAutoApply = true;
-        try
-        {
-            LightingEnabled = mapped.Enabled;
-            SelectedMode = Modes.FirstOrDefault(m => m.Mode == mapped.Mode) ?? Modes[0];
-            Brightness = mapped.Brightness;
-            Speed = mapped.Speed;
-            RainbowColors = mapped.RainbowColors;
-            SetColorRgb(mapped.SolidColor);
-        }
-        finally
-        {
-            _suppressAutoApply = false;
-        }
-
-        SyncLiveDeckPreview();
-
-        if (ActiveDevice is null)
-        {
-            LastSendStatus = "Windows Sync ready — waiting for USB-C";
-            return;
-        }
-
-        // Flash-safe transient sync is always enabled for solid/accent Windows Sync updates
-        if ((mapped.Mode == Rk84LightMode.Steady && !mapped.RainbowColors)
-            || ShouldUseContinuousZeroFlickerFrame
-            || HasActiveLockIndicatorOverlay)
-        {
-            SendLiveCompositeFrame();
-            LastSendStatus = $"Synced · {mapped.SolidColor.ToHex()} · {mapped.Brightness * 20}%";
-            Log($"Windows Sync (live frame): {mapped.SolidColor.ToHex()} @ {mapped.Brightness * 20}%");
-        }
-        else
-        {
-            StopTransientHeartbeat();
-            var res = _hidService.SendLightingState(ActiveDevice, mapped);
-            if (res.Success)
-            {
-                LastSendStatus = $"Synced · {mapped.Mode} · {mapped.SolidColor.ToHex()}";
-                Log($"Windows Sync: {mapped.Mode}, Bright={mapped.Brightness}/5, Color={mapped.SolidColor.ToHex()}");
-            }
-            else
-            {
-                LastSendStatus = $"HID error: {res.ErrorMessage}";
-                Log($"Error: {res.ErrorMessage}");
-            }
-        }
-
-        OnPropertyChanged(nameof(TrayTooltip));
-    }
-
-    private void SendTransientHeartbeat()
-    {
-        if (!_transientActive || _isLocked || _isSuspended || _isIdleDimmed || ActiveDevice is null)
-        {
-            StopTransientHeartbeat();
-            return;
-        }
-
-        _hidService.SendTransientPerKey(ActiveDevice, _lastTransientFrame, _lastTransientScale);
-    }
-
-    private void StopTransientHeartbeat()
-    {
-        _transientActive = false;
-        _transientHeartbeatTimer.Stop();
-    }
-
-    private void ScheduleManualApply()
-    {
-        StopTransientHeartbeat();
-        _applyDebounceTimer.Stop();
-        _applyDebounceTimer.Start();
-    }
-
-    private void ApplyManualStateToHardware()
-    {
-        var state = BuildCurrentStateFromUi();
-        SaveStateToDisk(state);
-
-        if (_isNightActive)
-        {
-            state.Brightness = Math.Min(state.Brightness, Math.Clamp(NightBrightnessLevel, 0, 5));
-            state.Enabled = state.Enabled && state.Brightness > 0;
-        }
-
-        SyncLiveDeckPreview();
-
-        if (ActiveDevice is null)
-        {
-            LastSendStatus = "Saved locally — connect USB-C to apply";
-            return;
-        }
-
-        var result = _hidService.SendLightingState(ActiveDevice, state);
-        if (result.Success)
-        {
-            LastSendStatus = $"Applied {SelectedMode.Name} ({result.PacketsSent} pkt)";
-            Log($"Applied: {SelectedMode.Name}, Bright={state.Brightness}/5, Color={state.SolidColor.ToHex()}");
-            ReapplyLockKeyOverlayIfNeeded();
-        }
-        else
-        {
-            LastSendStatus = $"HID error: {result.ErrorMessage}";
-            Log($"Error: {result.ErrorMessage}");
-        }
-
-        OnPropertyChanged(nameof(TrayTooltip));
-    }
-
-    private Rk84LightingState BuildCurrentStateFromUi()
-    {
-        return new Rk84LightingState
-        {
-            Enabled = LightingEnabled,
-            Mode = SelectedMode.Mode,
-            Brightness = Brightness,
-            Speed = Speed,
-            Sleep = SleepIndex + 1,
-            RainbowColors = RainbowColors,
-            SolidColor = CurrentSolidColor,
-            PerKeyColors = KeyCaps.ToDictionary(k => k.BufferIndex, k => k.Color)
-        };
-    }
-
-    // --- Profiles (Save / Apply / Delete / Export / Import) ---
+    // --- Profiles ---
 
     [RelayCommand]
     private void SaveCurrentAsProfile()
@@ -1558,50 +914,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         };
 
         Profiles.Insert(0, profile);
-        _document.Profiles = Profiles.ToList();
-        _store.Save(_document);
-
         NewProfileName = string.Empty;
         NewProfileDescription = string.Empty;
-        Log($"Saved profile '{profile.Name}'");
+        PushConfigUpdate();
     }
 
     [RelayCommand]
     private void ApplyProfile(SavedLightingProfile? profile)
     {
         if (profile is null) return;
-        StopTransientHeartbeat();
-        if (EnableWindowsSync) EnableWindowsSync = false;
-
-        _suppressAutoApply = true;
-        try
+        _ipcClient.SendCommand(new IpcCommand
         {
-            LightingEnabled = profile.State.Enabled;
-            SelectedMode = Modes.FirstOrDefault(m => m.Mode == profile.State.Mode) ?? Modes[0];
-            Brightness = Math.Clamp(profile.State.Brightness, 0, 5);
-            Speed = Math.Clamp(profile.State.Speed, 1, 5);
-            SleepIndex = Math.Clamp(profile.State.Sleep - 1, 0, 4);
-            RainbowColors = profile.State.RainbowColors;
-            SetColorRgb(profile.State.SolidColor);
-
-            if (profile.State.PerKeyColors.Count > 0)
-            {
-                foreach (var kc in KeyCaps)
-                {
-                    kc.Color = profile.State.PerKeyColors.TryGetValue(kc.BufferIndex, out var c)
-                        ? c
-                        : RgbColor.Black;
-                }
-            }
-        }
-        finally
-        {
-            _suppressAutoApply = false;
-        }
-
-        ApplyManualStateToHardware();
-        HasUnsavedPerKeyChanges = false;
-        Log($"Applied profile '{profile.Name}'");
+            Type = IpcCommandType.ApplyProfile,
+            StringValue = profile.Id
+        });
     }
 
     [RelayCommand]
@@ -1611,9 +937,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (ReferenceEquals(_editingTargetProfile, profile))
             CancelEditProfile();
         Profiles.Remove(profile);
-        _document.Profiles = Profiles.ToList();
-        _store.Save(_document);
-        Log($"Deleted profile '{profile.Name}'");
+        PushConfigUpdate();
     }
 
     partial void OnEditProfileBrightnessChanged(int value)
@@ -1666,7 +990,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         var updated = new SavedLightingProfile
         {
-            Id = _editingTargetProfile.Id, // Preserve Id so Night Schedule & App Rules stay linked
+            Id = _editingTargetProfile.Id,
             Name = string.IsNullOrWhiteSpace(EditProfileName) ? _editingTargetProfile.Name : EditProfileName.Trim(),
             Description = EditProfileDescription.Trim(),
             State = new Rk84LightingState
@@ -1689,12 +1013,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (wasNightSelected) SelectedNightProfile = updated;
         if (wasNewRuleSelected) NewRuleProfile = updated;
 
-        _document.Profiles = Profiles.ToList();
-        _store.Save(_document);
-
-        LastSendStatus = $"Updated profile '{updated.Name}'";
-        Log($"Updated profile '{updated.Name}'");
         CancelEditProfile();
+        LastSendStatus = $"Updated profile '{updated.Name}'";
+        PushConfigUpdate();
     }
 
     [RelayCommand]
@@ -1721,7 +1042,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             AppStateStore.ExportProfileToFile(profile, dialog.FileName);
             LastSendStatus = $"Exported '{profile.Name}'";
-            Log($"Exported profile '{profile.Name}' to {dialog.FileName}");
         }
     }
 
@@ -1742,16 +1062,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 if (imported is not null)
                 {
                     Profiles.Insert(0, imported);
-                    _document.Profiles = Profiles.ToList();
-                    _store.Save(_document);
                     LastSendStatus = $"Imported '{imported.Name}'";
-                    Log($"Imported profile '{imported.Name}'");
+                    PushConfigUpdate();
                 }
             }
-            catch (Exception ex)
+            catch
             {
                 LastSendStatus = "Invalid profile file";
-                Log($"Import failed: {ex.Message}");
             }
         }
     }
@@ -1760,44 +1077,55 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     partial void OnStartWithWindowsChanged(bool value)
     {
-        if (_isInitializing) return;
+        if (_isInitializing || _suppressSend) return;
         var exe = Environment.ProcessPath;
         if (!string.IsNullOrWhiteSpace(exe))
             AppStateStore.SetStartWithWindows(value, exe, StartMinimizedToTray);
-        SavePreferencesToDisk();
+        PushConfigUpdate();
     }
 
     partial void OnStartMinimizedToTrayChanged(bool value)
     {
-        if (_isInitializing) return;
+        if (_isInitializing || _suppressSend) return;
         if (StartWithWindows)
         {
             var exe = Environment.ProcessPath;
             if (!string.IsNullOrWhiteSpace(exe))
                 AppStateStore.SetStartWithWindows(true, exe, value);
         }
-        SavePreferencesToDisk();
+        PushConfigUpdate();
     }
 
-    partial void OnMinimizeToTrayOnCloseChanged(bool value)
+    partial void OnMinimizeToTrayOnCloseChanged(bool value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
+
+    partial void OnEnableMicaBackdropChanged(bool value)
     {
-        if (!_isInitializing) SavePreferencesToDisk();
+        OnPropertyChanged(nameof(MicaStatusSubtitle));
+        if (_isInitializing || _suppressSend) return;
+        ThemeChangeRequested?.Invoke(CurrentThemePreference);
+        PushConfigUpdate();
     }
 
     partial void OnThemeIndexChanged(int value)
     {
-        if (_isInitializing) return;
+        if (_isInitializing || _suppressSend) return;
         ThemeChangeRequested?.Invoke(CurrentThemePreference);
-        SavePreferencesToDisk();
+        PushConfigUpdate();
     }
 
-    private void SaveStateToDisk(Rk84LightingState state)
+    private Rk84LightingState BuildCurrentStateFromUi() => new()
     {
-        _document.ActiveState = state;
-        _store.Save(_document);
-    }
+        Enabled = LightingEnabled,
+        Mode = SelectedMode.Mode,
+        Brightness = Brightness,
+        Speed = Speed,
+        Sleep = SleepIndex + 1,
+        RainbowColors = RainbowColors,
+        SolidColor = CurrentSolidColor,
+        PerKeyColors = KeyCaps.ToDictionary(k => k.BufferIndex, k => k.Color)
+    };
 
-    private void SavePreferencesToDisk()
+    private void PushConfigUpdate()
     {
         _document.WindowsSync.EnableWindowsSync = EnableWindowsSync;
         _document.WindowsSync.MirrorDynamicLightingSettings = MirrorDynamicLightingSettings;
@@ -1836,8 +1164,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _document.Preferences.StartWithWindows = StartWithWindows;
         _document.Preferences.StartMinimizedToTray = StartMinimizedToTray;
         _document.Preferences.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
+        _document.Preferences.EnableMicaBackdrop = EnableMicaBackdrop;
         _document.Preferences.Theme = CurrentThemePreference;
-        _store.Save(_document);
+        _document.Profiles = Profiles.ToList();
+
+        _ipcClient.SendCommand(new IpcCommand
+        {
+            Type = IpcCommandType.UpdateDocumentConfig,
+            Document = _document
+        });
+    }
+
+    private static bool IsValidHexColor(string? hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return false;
+        var span = hex.AsSpan().Trim();
+        if (span.StartsWith("#")) span = span[1..];
+        if (span.Length != 6) return false;
+        foreach (var ch in span)
+        {
+            var ok = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+            if (!ok) return false;
+        }
+        return true;
     }
 
     private static RgbColor HsvToRgb(double h, double s, double v)
@@ -1862,21 +1211,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             (byte)Math.Round((b + m) * 255));
     }
 
-    private void Log(string message)
-    {
-        var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
-        DiagnosticLogs.Insert(0, line);
-        while (DiagnosticLogs.Count > 35)
-            DiagnosticLogs.RemoveAt(DiagnosticLogs.Count - 1);
-    }
-
     public void Dispose()
     {
         _applyDebounceTimer.Stop();
-        _transientHeartbeatTimer.Stop();
-        _lockKeyTimer.Stop();
-        _automationTimer.Stop();
-        _keyBlocker.Dispose();
-        _windowsWatcher.Dispose();
+        _ipcClient.Dispose();
     }
 }

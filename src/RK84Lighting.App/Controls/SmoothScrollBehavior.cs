@@ -7,8 +7,11 @@ using System.Windows.Media;
 namespace RK84Lighting.App.Controls;
 
 /// <summary>
-/// Inertial smooth scrolling behavior for WPF ScrollViewer with reduced-motion support.
-/// Safely yields mouse wheel events to open ComboBox dropdowns, Popups, and nested ScrollViewers.
+/// Lightweight native-friendly scrolling behavior for WPF ScrollViewer:
+/// - Touchscreen: uses WPF's native PanningMode="VerticalOnly" manipulation + inertia with zero custom touch code.
+/// - Precision Touchpad: detects high-resolution non-120 deltas and applies 1:1 native scrolling without laggy double-smoothing.
+/// - Discrete Mouse Wheel: applies crisp, low-CPU eased scrolling (respecting Windows reduced-motion).
+/// - Yields cleanly to open ComboBox popups and nested ScrollViewers.
 /// </summary>
 public static class SmoothScrollBehavior
 {
@@ -37,17 +40,31 @@ public static class SmoothScrollBehavior
 
         if ((bool)e.NewValue)
         {
+            // Enable native Windows 11 single-finger touchscreen panning & inertia
+            sv.PanningMode = PanningMode.VerticalOnly;
+            sv.PanningDeceleration = 0.0012;
+            sv.PanningRatio = 1.0;
+
             States[sv] = new SmoothScrollerState();
             sv.PreviewMouseWheel += OnPreviewMouseWheel;
+            sv.ManipulationStarted += OnManipulationStarted;
             sv.Unloaded += OnUnloaded;
         }
         else
         {
             sv.PreviewMouseWheel -= OnPreviewMouseWheel;
+            sv.ManipulationStarted -= OnManipulationStarted;
             sv.Unloaded -= OnUnloaded;
             StopAnimation(sv);
             States.Remove(sv);
         }
+    }
+
+    private static void OnManipulationStarted(object? sender, ManipulationStartedEventArgs e)
+    {
+        // Stop any active mouse-wheel lerp immediately so native touch panning takes over cleanly
+        if (sender is ScrollViewer sv)
+            StopAnimation(sv);
     }
 
     private static void OnUnloaded(object sender, RoutedEventArgs e)
@@ -58,8 +75,6 @@ public static class SmoothScrollBehavior
 
     private static bool ShouldYieldToInnerControl(DependencyObject? source, ScrollViewer outer)
     {
-        // When a WPF ComboBox dropdown is open, WPF captures the mouse on the ComboBox and tunnels
-        // PreviewMouseWheel through the outer ScrollViewer first — yield immediately so the dropdown scrolls.
         if (Mouse.Captured is ComboBox { IsDropDownOpen: true } or Popup)
             return true;
 
@@ -87,11 +102,20 @@ public static class SmoothScrollBehavior
         if (sender is not ScrollViewer sv || !States.TryGetValue(sv, out var state))
             return;
 
-        if (!SystemParameters.ClientAreaAnimation)
-            return; // Respect reduced motion
-
         if (ShouldYieldToInnerControl(e.OriginalSource as DependencyObject, sv))
             return;
+
+        // Windows 11 Precision Touchpads emit high-frequency fractional deltas (not multiples of 120)
+        // with native OS inertia — apply 1:1 directly so touchpad scrolling feels crisp and native.
+        var isPrecisionTouchpad = Math.Abs(e.Delta) % 120 != 0;
+        if (isPrecisionTouchpad || !SystemParameters.ClientAreaAnimation)
+        {
+            StopAnimation(sv);
+            var next = Math.Clamp(sv.VerticalOffset - e.Delta * 0.55, 0, sv.ScrollableHeight);
+            sv.ScrollToVerticalOffset(next);
+            e.Handled = true;
+            return;
+        }
 
         e.Handled = true;
 
@@ -101,7 +125,6 @@ public static class SmoothScrollBehavior
             state.TargetOffset = sv.VerticalOffset;
         }
 
-        // Smooth wheel step (~72px per standard detent)
         var step = -e.Delta * 0.65;
         state.TargetOffset = Math.Clamp(state.TargetOffset + step, 0, sv.ScrollableHeight);
 

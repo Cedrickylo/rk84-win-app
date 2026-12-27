@@ -10,7 +10,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Margin="0,0,16,0">
-                <TextBlock Text="Per-Key Studio" FontSize="26" FontWeight="SemiBold" />
+                <TextBlock Text="Per-Key Studio" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="28" FontWeight="SemiBold" />
                 <TextBlock Text="Click or drag across keys to paint your RK84N 84-key ANSI layout" FontSize="12.5" Opacity="0.68" Margin="0,4,0,0" TextWrapping="Wrap" />
             </StackPanel>
             <ui:Button Grid.Column="1"

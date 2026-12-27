@@ -23,7 +23,8 @@ public sealed record DynamicLightingSnapshot(
     RgbColor PrimaryColor,
     RgbColor SecondaryColor,
     RgbColor SystemAccentColor,
-    bool AppsUseLightTheme)
+    bool AppsUseLightTheme,
+    bool TransparencyEnabled = true)
 {
     public RgbColor EffectiveColor => UseSystemAccentColor ? SystemAccentColor : PrimaryColor;
 }
@@ -38,6 +39,7 @@ public static class DynamicLightingMapper
     {
         var accent = ReadSystemAccentColor();
         var lightTheme = ReadAppsUseLightTheme();
+        var transparency = ReadTransparencyEnabled();
 
         using var key = Registry.CurrentUser.OpenSubKey(LightingSubKey, writable: false);
         if (key is null)
@@ -52,7 +54,8 @@ public static class DynamicLightingMapper
                 PrimaryColor: accent,
                 SecondaryColor: RgbColor.Black,
                 SystemAccentColor: accent,
-                AppsUseLightTheme: lightTheme);
+                AppsUseLightTheme: lightTheme,
+                TransparencyEnabled: transparency);
         }
 
         var enabled = ReadInt(key, "AmbientLightingEnabled", 1) != 0;
@@ -77,7 +80,8 @@ public static class DynamicLightingMapper
             PrimaryColor: RgbColor.FromAbgr(colorRaw),
             SecondaryColor: RgbColor.FromAbgr(color2Raw),
             SystemAccentColor: accent,
-            AppsUseLightTheme: lightTheme);
+            AppsUseLightTheme: lightTheme,
+            TransparencyEnabled: transparency);
     }
 
     public static RgbColor ReadSystemAccentColor()
@@ -100,6 +104,12 @@ public static class DynamicLightingMapper
     {
         using var key = Registry.CurrentUser.OpenSubKey(PersonalizeSubKey, writable: false);
         return key is not null && ReadInt(key, "AppsUseLightTheme", 0) != 0;
+    }
+
+    public static bool ReadTransparencyEnabled()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(PersonalizeSubKey, writable: false);
+        return key is null || ReadInt(key, "EnableTransparency", 1) != 0;
     }
 
     public static int MapBrightnessPercentToRk84(int percent)

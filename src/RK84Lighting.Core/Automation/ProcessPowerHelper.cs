@@ -38,9 +38,9 @@ public static class ProcessPowerHelper
     private static extern bool K32EmptyWorkingSet(IntPtr hProcess);
 
     /// <summary>
-    /// Enables or disables Windows 11 Efficiency Mode (EcoQoS) and idle priority class.
+    /// Enables or disables Windows 11 Efficiency Mode (EcoQoS) and optional idle priority class / working-set trim.
     /// </summary>
-    public static void SetEcoStandby(bool enableEcoMode, bool trimWorkingSet = false)
+    public static void SetEcoStandby(bool enableEcoMode, bool trimWorkingSet = false, bool idlePriority = true)
     {
         try
         {
@@ -58,7 +58,9 @@ public static class ProcessPowerHelper
                 ref state,
                 Marshal.SizeOf<PROCESS_POWER_THROTTLING_STATE>());
 
-            SetPriorityClass(proc.Handle, enableEcoMode ? IDLE_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
+            SetPriorityClass(
+                proc.Handle,
+                (enableEcoMode && idlePriority) ? IDLE_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
 
             if (trimWorkingSet)
             {

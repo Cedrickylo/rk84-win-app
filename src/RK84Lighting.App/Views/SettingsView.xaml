@@ -3,10 +3,12 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
     <StackPanel>
-        <TextBlock Text="Settings" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,16" />
+        <TextBlock Text="Settings" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,16" />
 
         <!-- Appearance -->
-        <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon DarkTheme20}">
+        <TextBlock Text="Appearance" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
+
+        <ui:CardControl Margin="0,0,0,4" Icon="{ui:SymbolIcon DarkTheme20}">
             <ui:CardControl.Header>
                 <StackPanel Margin="0,0,16,0">
                     <TextBlock Text="App theme" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
@@ -20,8 +22,21 @@
             </ComboBox>
         </ui:CardControl>
 
+        <ui:CardControl Margin="0,0,0,16" Icon="{ui:SymbolIcon Blur20}">
+            <ui:CardControl.Header>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="Mica transparency effect" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding MicaStatusSubtitle}" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ui:ToggleSwitch IsChecked="{Binding EnableMicaBackdrop}" IsEnabled="{Binding IsWindowsTransparencyEnabled}" />
+        </ui:CardControl>
+
+        <!-- Behavior -->
+        <TextBlock Text="Startup &amp; tray" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
+
         <!-- Startup -->
-        <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Rocket20}">
+        <ui:CardControl Margin="0,0,0,4" Icon="{ui:SymbolIcon Rocket20}">
             <ui:CardControl.Header>
                 <StackPanel Margin="0,0,16,0">
                     <TextBlock Text="Start with Windows" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
@@ -32,7 +47,7 @@
         </ui:CardControl>
 
         <!-- Start Minimized -->
-        <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon ArrowMinimize20}">
+        <ui:CardControl Margin="0,0,0,4" Icon="{ui:SymbolIcon ArrowMinimize20}">
             <ui:CardControl.Header>
                 <StackPanel Margin="0,0,16,0">
                     <TextBlock Text="Start minimized to system tray" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />

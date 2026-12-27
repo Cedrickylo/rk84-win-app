@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
     <StackPanel>
-        <TextBlock Text="Windows Sync" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,16" />
+        <TextBlock Text="Windows Sync" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,16" />
 
         <!-- Live Windows 11 Signals Summary Card -->
         <Border Padding="16"
@@ -46,7 +46,7 @@
         </Border>
 
         <!-- Master Windows Sync Toggle -->
-        <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon ArrowSync20}">
+        <ui:CardControl Margin="0,0,0,4" Icon="{ui:SymbolIcon ArrowSync20}">
             <ui:CardControl.Header>
                 <StackPanel Margin="0,0,16,0">
                     <TextBlock Text="Enable Windows Sync" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
@@ -57,7 +57,7 @@
         </ui:CardControl>
 
         <!-- Sync Mode Selector -->
-        <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Color20}">
+        <ui:CardControl Margin="0,0,0,4" Icon="{ui:SymbolIcon Color20}">
             <ui:CardControl.Header>
                 <StackPanel Margin="0,0,16,0">
                     <TextBlock Text="Sync source" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
@@ -71,7 +71,7 @@
         </ui:CardControl>
 
         <!-- Lock Screen Behavior (Off OR Reduced Brightness) -->
-        <ui:CardExpander Margin="0,0,0,8" IsExpanded="True" Icon="{ui:SymbolIcon LockClosed20}">
+        <ui:CardExpander Margin="0,0,0,4" IsExpanded="True" Icon="{ui:SymbolIcon LockClosed20}">
             <ui:CardExpander.Header>
                 <Grid>
                     <Grid.ColumnDefinitions>

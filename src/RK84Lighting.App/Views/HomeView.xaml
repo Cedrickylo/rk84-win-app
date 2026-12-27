@@ -12,7 +12,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Margin="0,0,16,0">
                 <TextBlock Text="{Binding ConnectionTitle}"
-                           FontSize="26"
+                           FontFamily="Segoe UI Variable Display, Segoe UI"
+                           FontSize="28"
                            FontWeight="SemiBold"
                            TextWrapping="Wrap" />
                 <TextBlock Text="{Binding ConnectionSubtitle}"
@@ -32,17 +33,16 @@
             </StackPanel>
         </Grid>
 
-        <!-- Focal Moment: Live 84-Key RK84 Deck + Quiet Inline Control Bar -->
+        <!-- Focal Moment: 1-Element GPU-Drawn Live 84-Key RK84 Deck + Quiet Inline Control Bar -->
         <Border Padding="16"
-                CornerRadius="12"
+                CornerRadius="8"
                 Margin="0,0,0,16"
                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1">
             <StackPanel>
-                <controls:KeyboardCanvasControl KeyCaps="{Binding LiveDeckKeyCaps}"
-                                                IsInteractive="False"
-                                                Margin="0,0,0,16" />
+                <controls:KeyboardDeckPreview KeyCaps="{Binding LiveDeckKeyCaps}"
+                                              Margin="0,0,0,16" />
 
                 <!-- Quiet Inline Deck Controls -->
                 <Grid>
@@ -176,7 +176,7 @@
             <StackPanel Grid.Column="0">
                 <TextBlock Text="Quick controls" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
 
-                <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Window20}">
+                <ui:CardControl Margin="0,0,0,4" Icon="{ui:SymbolIcon Window20}">
                     <ui:CardControl.Header>
                         <StackPanel Margin="0,0,16,0">
                             <TextBlock Text="Windows Sync" FontSize="13.5" FontWeight="Medium" TextWrapping="Wrap" />
@@ -186,7 +186,7 @@
                     <ui:ToggleSwitch IsChecked="{Binding EnableWindowsSync}" />
                 </ui:CardControl>
 
-                <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Color20}">
+                <ui:CardControl Margin="0,0,0,4" Icon="{ui:SymbolIcon Color20}">
                     <ui:CardControl.Header>
                         <StackPanel Margin="0,0,16,0">
                             <TextBlock Text="Per-Key Studio" FontSize="13.5" FontWeight="Medium" TextWrapping="Wrap" />

@@ -75,6 +75,7 @@ public sealed class AppPreferences
     public bool StartWithWindows { get; set; } = false;
     public bool StartMinimizedToTray { get; set; } = false;
     public bool MinimizeToTrayOnClose { get; set; } = true;
+    public bool EnableMicaBackdrop { get; set; } = true;
     public string Theme { get; set; } = "System"; // System | Dark | Light
 }
 
@@ -183,14 +184,20 @@ public sealed class AppStateStore
         };
     }
 
+    private string? _lastSavedJson;
+
     public void Save(AppStateDocument doc)
     {
+        var json = JsonSerializer.Serialize(doc, AppStateJsonContext.Default.AppStateDocument);
+        if (string.Equals(json, _lastSavedJson, StringComparison.Ordinal))
+            return;
+
         var dir = Path.GetDirectoryName(FilePath);
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
-        var json = JsonSerializer.Serialize(doc, AppStateJsonContext.Default.AppStateDocument);
         File.WriteAllText(FilePath, json);
+        _lastSavedJson = json;
     }
 
     public static void ExportProfileToFile(SavedLightingProfile profile, string targetFilePath)

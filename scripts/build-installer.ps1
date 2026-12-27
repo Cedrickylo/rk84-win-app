@@ -44,7 +44,11 @@ if (-not $iscc) {
 }
 
 Write-Host "==> Building compact Windows 11 dark-mode installer..." -ForegroundColor Cyan
-& $iscc "$root\installer\RK84Lighting.iss"
+for ($attempt = 1; $attempt -le 2; $attempt++) {
+    & $iscc "$root\installer\RK84Lighting.iss"
+    if ($LASTEXITCODE -eq 0) { break }
+    if ($attempt -lt 2) { Start-Sleep -Milliseconds 700 }
+}
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
 
 $pubBytes = (Get-ChildItem $publishDir -Recurse -File | Measure-Object Length -Sum).Sum

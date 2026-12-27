@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
     <StackPanel>
-        <TextBlock Text="Lighting" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,16" />
+        <TextBlock Text="Lighting" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,16" />
 
         <!-- Windows Sync Active Notice -->
         <Border Padding="16,12"
@@ -32,7 +32,7 @@
         </Border>
 
         <!-- Master Lighting Toggle -->
-        <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Power20}">
+        <ui:CardControl Margin="0,0,0,4" Icon="{ui:SymbolIcon Power20}">
             <ui:CardControl.Header>
                 <StackPanel Margin="0,0,16,0">
                     <TextBlock Text="Keyboard backlight" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
@@ -43,7 +43,7 @@
         </ui:CardControl>
 
         <!-- Brightness -->
-        <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon BrightnessHigh20}">
+        <ui:CardControl Margin="0,0,0,4" Icon="{ui:SymbolIcon BrightnessHigh20}">
             <ui:CardControl.Header>
                 <StackPanel Margin="0,0,16,0">
                     <TextBlock Text="Brightness" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
@@ -69,7 +69,7 @@
         </ui:CardControl>
 
         <!-- Effects & Color -->
-        <ui:CardExpander Margin="0,0,0,8" IsExpanded="True" Icon="{ui:SymbolIcon Sparkle20}">
+        <ui:CardExpander Margin="0,0,0,4" IsExpanded="True" Icon="{ui:SymbolIcon Sparkle20}">
             <ui:CardExpander.Header>
                 <Grid>
                     <Grid.ColumnDefinitions>

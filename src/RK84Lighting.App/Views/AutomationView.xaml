@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
     <StackPanel>
-        <TextBlock Text="Automation" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,4" />
+        <TextBlock Text="Automation" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,4" />
         <TextBlock Text="Key blocker, key-lock visual indicators, inactivity dimming, night hours, app rules, and global shortcuts"
                    FontSize="12.5"
                    Opacity="0.68"
@@ -84,7 +84,7 @@
         <TextBlock Text="Key indicators" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
 
         <!-- Caps Lock Indicator -->
-        <ui:CardExpander Margin="0,0,0,8" IsExpanded="True" Icon="{ui:SymbolIcon KeyboardShiftUppercase20}">
+        <ui:CardExpander Margin="0,0,0,4" IsExpanded="True" Icon="{ui:SymbolIcon KeyboardShiftUppercase20}">
             <ui:CardExpander.Header>
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -228,7 +228,7 @@
         <!-- Section 2: Idle Auto-Dim & Night Schedule -->
         <TextBlock Text="Idle &amp; schedule" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
 
-        <ui:CardExpander Margin="0,0,0,8" IsExpanded="False" Icon="{ui:SymbolIcon Timer20}">
+        <ui:CardExpander Margin="0,0,0,4" IsExpanded="False" Icon="{ui:SymbolIcon Timer20}">
             <ui:CardExpander.Header>
                 <Grid>
                     <Grid.ColumnDefinitions>

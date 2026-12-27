@@ -1,34 +1,47 @@
-using System.IO;
 using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using RK84Lighting.App.Services;
 using RK84Lighting.App.ViewModels;
-using RK84Lighting.Core.Automation;
+using RK84Lighting.Core.Ipc;
+using RK84Lighting.Core.WindowsSync;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
 
 namespace RK84Lighting.App;
 
+/// <summary>
+/// Isolated Settings UI process (--ui).
+/// Connects to the headless Win32 Service process over a local Named Pipe.
+/// When the window closes to tray, this entire WPF/GPU process exits cleanly so 100% of UI RAM and VRAM is freed.
+/// </summary>
 public partial class App : Application
 {
-    private const string SingleInstanceMutexName = "Local\\RK84Lighting_SingleInstance_Mutex";
-    private const string ActivateSignalName = "Local\\RK84Lighting_Activate_Event";
+    static App()
+    {
+        AppContext.SetSwitch("Switch.System.Windows.Input.Stylus.EnablePointerSupport", true);
+    }
 
-    private Mutex? _instanceMutex;
+    private Mutex? _uiMutex;
     private EventWaitHandle? _activateSignal;
+    private EventWaitHandle? _shutdownSignal;
     private CancellationTokenSource? _signalCts;
-    private NativeTrayService? _trayService;
-    private GlobalHotkeyRegistrar? _hotkeys;
-    private DispatcherTimer? _usbRefreshDebounce;
     private MainViewModel? _viewModel;
     private MainWindow? _mainWindow;
+    private bool _isShuttingDown;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        // Show Fluent vertical scrollbar permanently and auto-size/position ComboBox dropdowns (max 13 items, Top vs Bottom)
+        // Configure every ComboBox with:
+        // - Always-visible Fluent scrollbar when scrollable
+        // - Smart Top vs Bottom placement (max 13 items, shrinks only when needed to fit window)
+        // - Bottom-to-top slide animation when opening above, top-to-bottom when opening below
+        // - Native Windows 11 touchscreen panning & OS-matched touch feedback suppression
         EventManager.RegisterClassHandler(
             typeof(System.Windows.Controls.ComboBox),
             FrameworkElement.LoadedEvent,
@@ -40,6 +53,8 @@ public partial class App : Application
                         cb, System.Windows.Controls.ScrollBarVisibility.Auto);
                     cb.PreviewMouseLeftButtonDown -= OnComboBoxBeforeOpen;
                     cb.PreviewMouseLeftButtonDown += OnComboBoxBeforeOpen;
+                    cb.PreviewTouchDown -= OnComboBoxBeforeOpen;
+                    cb.PreviewTouchDown += OnComboBoxBeforeOpen;
                     cb.PreviewKeyDown -= OnComboBoxBeforeOpen;
                     cb.PreviewKeyDown += OnComboBoxBeforeOpen;
                     cb.DropDownOpened -= OnComboBoxDropDownOpened;
@@ -49,191 +64,153 @@ public partial class App : Application
 
         DispatcherUnhandledException += (_, args) =>
         {
-            LogCrash("DispatcherUnhandledException", args.Exception);
+            ProcessLauncher.LogCrash("UI", "DispatcherUnhandledException", args.Exception);
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
         {
             if (args.ExceptionObject is Exception ex)
-                LogCrash("AppDomainUnhandledException", ex);
+                ProcessLauncher.LogCrash("UI", "AppDomainUnhandledException", ex);
         };
 
-        // Single-instance guard: if already running in tray, wake and focus existing window
-        _instanceMutex = new Mutex(true, SingleInstanceMutexName, out var isFirstInstance);
-        if (!isFirstInstance)
+        // Single UI-process guard: if already open, wake it and exit immediately
+        _uiMutex = new Mutex(true, IpcConstants.UiMutexName, out var isFirstUi);
+        if (!isFirstUi)
         {
-            try
-            {
-                using var existingSignal = EventWaitHandle.OpenExisting(ActivateSignalName);
-                existingSignal.Set();
-            }
-            catch
-            {
-                // Ignore if existing instance has not initialized signal yet
-            }
+            ProcessLauncher.TrySignalUiActivate();
             Shutdown(0);
             return;
         }
 
-        _activateSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateSignalName);
+        _activateSignal = new EventWaitHandle(false, EventResetMode.AutoReset, IpcConstants.UiActivateEventName);
+        _shutdownSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ProcessLauncher.UiShutdownEventName);
         _signalCts = new CancellationTokenSource();
-        StartActivateListener(_signalCts.Token);
+        StartSignalListener(_signalCts.Token);
 
         try
         {
             _viewModel = new MainViewModel();
-            _trayService = new NativeTrayService
+            _viewModel.ThemeChangeRequested += ApplyThemeAndBackdrop;
+            ApplyThemeAndBackdrop(_viewModel.CurrentThemePreference);
+
+            var win = new MainWindow(_viewModel);
+            win.Closed += (_, _) =>
             {
-                StateProvider = () => (
-                    _viewModel.IsConnected,
-                    _viewModel.ActiveDevice?.ModelName ?? "RK84",
-                    _viewModel.LightingEnabled,
-                    _viewModel.EnableWindowsSync,
-                    _viewModel.Brightness,
-                    _viewModel.KeyBlockerFeatureEnabled,
-                    _viewModel.IsKeyBlockerLocked)
+                if (_isShuttingDown) return;
+
+                // If user disabled "Minimize to tray on close", also shut down the background service
+                if (!_viewModel.MinimizeToTrayOnClose)
+                    _viewModel.RequestServiceShutdown();
+
+                ShutdownUiProcess();
             };
 
-            // Always-on HID plug/unplug watcher attached to tray host (wakes immediately from standby on USB reconnect)
-            _usbRefreshDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
-            _usbRefreshDebounce.Tick += (_, _) =>
-            {
-                _usbRefreshDebounce.Stop();
-                _viewModel.RefreshDevices(autoApplyOnFind: true);
-            };
-            _trayService.HidDeviceChanged += () => Dispatcher.Invoke(() =>
-            {
-                _usbRefreshDebounce.Stop();
-                _usbRefreshDebounce.Start();
-            });
-
-            // Attach global hotkeys to the always-alive tray host window so shortcuts work even when started minimized
-            _hotkeys = new GlobalHotkeyRegistrar();
-            _hotkeys.Attach(_trayService.HostHandle);
-            if (_viewModel.GlobalHotkeysEnabled)
-                _hotkeys.SetEnabled(true);
-            if (_viewModel.KeyBlockerFeatureEnabled)
-                _hotkeys.SetKeyBlockerHotkeyEnabled(true);
-
-            _viewModel.HotkeysEnabledChanged += enabled => _hotkeys.SetEnabled(enabled);
-            _viewModel.KeyBlockerHotkeyChanged += enabled => _hotkeys.SetKeyBlockerHotkeyEnabled(enabled);
-            _viewModel.PowerStandbyChanged += (enterEco, trimMem) => ProcessPowerHelper.SetEcoStandby(enterEco, trimMem);
-
-            _trayService.HotkeyPressed += id =>
-            {
-                if (Enum.IsDefined(typeof(HotkeyAction), id))
-                    Dispatcher.Invoke(() => _viewModel.HandleGlobalHotkey((HotkeyAction)id));
-            };
-            _trayService.OpenRequested += () => Dispatcher.Invoke(ShowMainWindow);
-            _trayService.ToggleLightingRequested += () => Dispatcher.Invoke(() => _viewModel.ToggleLighting());
-            _trayService.ToggleWindowsSyncRequested += () => Dispatcher.Invoke(() => _viewModel.ToggleWindowsSync());
-            _trayService.ToggleKeyBlockerRequested += () => Dispatcher.Invoke(() => _viewModel.ToggleKeyBlockerLock());
-            _trayService.BrightnessSelected += lvl => Dispatcher.Invoke(() => _viewModel.SetQuickBrightness(lvl.ToString()));
-            _trayService.ExitRequested += () => Dispatcher.Invoke(ShutdownApp);
-
-            _viewModel.PropertyChanged += (_, args) =>
-            {
-                if (args.PropertyName is nameof(MainViewModel.TrayTooltip) or nameof(MainViewModel.IsConnected))
-                    _trayService.UpdateState(_viewModel.IsConnected, _viewModel.TrayTooltip);
-            };
-            _trayService.UpdateState(_viewModel.IsConnected, _viewModel.TrayTooltip);
-
-            _viewModel.ThemeChangeRequested += ApplyTheme;
-            // Apply theme BEFORE creating MainWindow to avoid rebuilding WPF-UI dictionaries twice
-            ApplyTheme(_viewModel.CurrentThemePreference);
-
-            _mainWindow = new MainWindow(_viewModel);
-
-            var startMinimized = e.Args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
-            if (startMinimized)
-            {
-                _mainWindow.TrimInitialMinimized();
-            }
-            else
-            {
-                ShowMainWindow();
-            }
-
-            // Apply initial EcoQoS standby state if launched while RK84 is unplugged
-            if (!_viewModel.IsConnected)
-                ProcessPowerHelper.SetEcoStandby(true, trimWorkingSet: startMinimized);
+            _mainWindow = win;
+            SyncMainWindowBackdrop();
+            win.Show();
+            win.Activate();
         }
         catch (Exception ex)
         {
-            LogCrash("OnStartup", ex);
+            ProcessLauncher.LogCrash("UI", "OnStartup", ex);
             Shutdown(1);
         }
     }
 
-    private void StartActivateListener(CancellationToken ct)
+    private void StartSignalListener(CancellationToken ct)
     {
         Task.Run(() =>
         {
-            var handles = new[] { _activateSignal!, ct.WaitHandle };
+            var handles = new[] { _activateSignal!, _shutdownSignal!, ct.WaitHandle };
             while (!ct.IsCancellationRequested)
             {
                 var idx = WaitHandle.WaitAny(handles);
                 if (idx == 0)
-                    Dispatcher.Invoke(ShowMainWindow);
+                    Dispatcher.Invoke(() => _mainWindow?.RestoreAndActivate());
+                else if (idx == 1)
+                    Dispatcher.Invoke(ShutdownUiProcess);
                 else
                     break;
             }
         }, ct);
     }
 
-    private void ApplyTheme(string preference)
+    private (bool IsDark, bool UseMica) ResolveThemeAndBackdrop(string preference)
     {
-        var target = preference switch
+        var isLight = preference switch
         {
-            "Dark" => ApplicationTheme.Dark,
-            "Light" => ApplicationTheme.Light,
-            _ => RK84Lighting.Core.WindowsSync.DynamicLightingMapper.ReadAppsUseLightTheme()
-                ? ApplicationTheme.Light
-                : ApplicationTheme.Dark
+            "Dark" => false,
+            "Light" => true,
+            _ => DynamicLightingMapper.ReadAppsUseLightTheme()
         };
 
-        ApplicationThemeManager.Apply(target, WindowBackdropType.Mica, updateAccent: true);
-        _trayService?.ApplyNativeMenuTheme(preference);
+        var userWantsMica = _viewModel?.EnableMicaBackdrop ?? true;
+        var winTransparency = DynamicLightingMapper.ReadTransparencyEnabled();
+        var useMica = userWantsMica && winTransparency;
+
+        return (!isLight, useMica);
     }
 
-    public void ShowMainWindow()
+    private bool _lastAppliedIsDark = true; // Matches App.xaml initial <ui:ThemesDictionary Theme="Dark" />
+    private bool _themeInitialized;
+
+    private void ApplyThemeAndBackdrop(string preference)
+    {
+        var (isDark, useMica) = ResolveThemeAndBackdrop(preference);
+        var target = isDark ? ApplicationTheme.Dark : ApplicationTheme.Light;
+        var backdrop = useMica ? WindowBackdropType.Mica : WindowBackdropType.None;
+
+        if (!_themeInitialized)
+        {
+            _themeInitialized = true;
+            _lastAppliedIsDark = isDark;
+            if (!isDark)
+                ApplicationThemeManager.Apply(target, backdrop, updateAccent: true);
+            else
+                ApplicationAccentColorManager.ApplySystemAccent();
+        }
+        else if (_lastAppliedIsDark != isDark)
+        {
+            _lastAppliedIsDark = isDark;
+            ApplicationThemeManager.Apply(target, backdrop, updateAccent: true);
+        }
+
+        _mainWindow?.ApplyNativeAppearance(isDark, useMica);
+    }
+
+    private void SyncMainWindowBackdrop()
     {
         if (_mainWindow is null) return;
-        _mainWindow.PrepareForShow();
-        if (!_mainWindow.IsVisible)
-            _mainWindow.Show();
-        if (_mainWindow.WindowState == WindowState.Minimized)
-            _mainWindow.WindowState = WindowState.Normal;
-        _mainWindow.Activate();
-        _mainWindow.Topmost = true;
-        _mainWindow.Topmost = false;
+        var (isDark, useMica) = ResolveThemeAndBackdrop(_viewModel?.CurrentThemePreference ?? "System");
+        _mainWindow.ApplyNativeAppearance(isDark, useMica);
     }
 
-    public void ShutdownApp()
+    private void ShutdownUiProcess()
     {
-        _signalCts?.Cancel();
-        _usbRefreshDebounce?.Stop();
-        _hotkeys?.Dispose();
-        _mainWindow?.AllowClose();
-        _mainWindow?.Close();
-        _trayService?.Dispose();
-        _viewModel?.Dispose();
-        _activateSignal?.Dispose();
-        _instanceMutex?.ReleaseMutex();
-        _instanceMutex?.Dispose();
-        Shutdown();
+        if (_isShuttingDown) return;
+        _isShuttingDown = true;
+
+        try { _signalCts?.Cancel(); } catch { }
+        try { _mainWindow?.Close(); } catch { }
+        _mainWindow = null;
+        try { _viewModel?.Dispose(); } catch { }
+        try { _activateSignal?.Dispose(); } catch { }
+        try { _shutdownSignal?.Dispose(); } catch { }
+        try { _uiMutex?.ReleaseMutex(); } catch { }
+        try { _uiMutex?.Dispose(); } catch { }
+        Shutdown(0);
     }
 
     private const int MaxDropdownItems = 13;
     private const double EstimatedComboItemHeight = 35.0;
     private const double DropdownChromePadding = 12.0;
 
-    private static void OnComboBoxBeforeOpen(object sender, RoutedEventArgs e)
+    private static void OnComboBoxBeforeOpen(object? sender, RoutedEventArgs e)
     {
         if (sender is System.Windows.Controls.ComboBox cb && !cb.IsDropDownOpen)
             ConfigureComboBoxDropdownPlacement(cb);
     }
 
-    private static void ConfigureComboBoxDropdownPlacement(System.Windows.Controls.ComboBox cb)
+    private static bool ConfigureComboBoxDropdownPlacement(System.Windows.Controls.ComboBox cb)
     {
         var itemCount = Math.Max(1, cb.Items.Count);
         var desiredMaxHeight = Math.Min(itemCount, MaxDropdownItems) * EstimatedComboItemHeight + DropdownChromePadding;
@@ -279,23 +256,103 @@ public partial class App : Application
             popup.Placement = placement;
             popup.VerticalOffset = placeTop ? -1 : 1;
         }
+
+        return placeTop;
     }
 
     private static void OnComboBoxDropDownOpened(object? sender, EventArgs e)
     {
         if (sender is not System.Windows.Controls.ComboBox cb) return;
 
-        ConfigureComboBoxDropdownPlacement(cb);
+        var placedTop = ConfigureComboBoxDropdownPlacement(cb);
 
-        // Wait one dispatcher frame so the Popup visual tree is realized, then pin its DynamicScrollBar visible
-        cb.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        if (cb.Template?.FindName("Popup", cb) is System.Windows.Controls.Primitives.Popup popup &&
+            popup.Child is DependencyObject root)
         {
-            if (cb.Template?.FindName("Popup", cb) is System.Windows.Controls.Primitives.Popup popup &&
-                popup.Child is DependencyObject root)
+            if (PresentationSource.FromVisual(popup.Child) is HwndSource popupSource)
             {
-                PinDropdownScrollBarVisible(root);
+                NativeWindowHelper.ApplyTouchFeedbackSetting(
+                    popupSource.Handle,
+                    NativeWindowHelper.IsWindowsTouchIndicatorEnabled());
             }
-        });
+
+            NeutralizeWpfUiDropdownDecorator(root);
+            AnimateDropdownDirection(cb, root, placedTop);
+            PinDropdownScrollBarVisible(root);
+            cb.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                if (PresentationSource.FromVisual(popup.Child) is HwndSource loadedPopupSource)
+                {
+                    NativeWindowHelper.ApplyTouchFeedbackSetting(
+                        loadedPopupSource.Handle,
+                        NativeWindowHelper.IsWindowsTouchIndicatorEnabled());
+                }
+                PinDropdownScrollBarVisible(root);
+            });
+        }
+    }
+
+    private static void NeutralizeWpfUiDropdownDecorator(DependencyObject root)
+    {
+        if (root is EffectThicknessDecorator decorator)
+            decorator.AnimationDelay = TimeSpan.Zero;
+
+        var border = FindDescendantByName<System.Windows.Controls.Border>(root, "DropDownBorder");
+        if (border is not null && border.Effect is System.Windows.Media.Effects.DropShadowEffect dse && dse.BlurRadius > 14)
+        {
+            var lightShadow = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                BlurRadius = 12,
+                ShadowDepth = 3,
+                Direction = 270,
+                Opacity = 0.28,
+                Color = Colors.Black
+            };
+            lightShadow.Freeze();
+            border.Effect = lightShadow;
+        }
+    }
+
+    private static void AnimateDropdownDirection(System.Windows.Controls.ComboBox cb, DependencyObject root, bool placedTop)
+    {
+        var border = cb.Template?.FindName("DropDownBorder", cb) as System.Windows.Controls.Border
+                     ?? FindDescendantByName<System.Windows.Controls.Border>(root, "DropDownBorder");
+        if (border is null) return;
+
+        var tt = new TranslateTransform(0, 0);
+        border.RenderTransform = tt;
+
+        if (!SystemParameters.ClientAreaAnimation)
+        {
+            border.Opacity = 1.0;
+            return;
+        }
+
+        var fromY = placedTop ? 14.0 : -14.0;
+        var ease = new ExponentialEase { Exponent = 4, EasingMode = EasingMode.EaseOut };
+
+        tt.BeginAnimation(
+            TranslateTransform.YProperty,
+            new DoubleAnimation(fromY, 0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+
+        border.BeginAnimation(
+            UIElement.OpacityProperty,
+            new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(110)) { EasingFunction = ease });
+    }
+
+    private static T? FindDescendantByName<T>(DependencyObject node, string name) where T : FrameworkElement
+    {
+        if (node is T fe && fe.Name == name)
+            return fe;
+
+        var count = VisualTreeHelper.GetChildrenCount(node);
+        for (var i = 0; i < count; i++)
+        {
+            var found = FindDescendantByName<T>(VisualTreeHelper.GetChild(node, i), name);
+            if (found is not null)
+                return found;
+        }
+        return null;
     }
 
     private static void PinDropdownScrollBarVisible(DependencyObject node)
@@ -304,6 +361,7 @@ public partial class App : Application
         {
             dsv.Timeout = int.MaxValue;
             dsv.IsScrollingVertically = true;
+            dsv.PanningMode = System.Windows.Controls.PanningMode.VerticalOnly;
         }
         else if (node is DynamicScrollBar dsb)
         {
@@ -312,28 +370,8 @@ public partial class App : Application
             dsb.IsInteracted = true;
         }
 
-        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);
+        var count = VisualTreeHelper.GetChildrenCount(node);
         for (var i = 0; i < count; i++)
-        {
-            PinDropdownScrollBarVisible(System.Windows.Media.VisualTreeHelper.GetChild(node, i));
-        }
-    }
-
-    private static void LogCrash(string source, Exception ex)
-    {
-        try
-        {
-            var dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "RK84Lighting");
-            Directory.CreateDirectory(dir);
-            File.AppendAllText(
-                Path.Combine(dir, "crash.log"),
-                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {source}: {ex}{Environment.NewLine}");
-        }
-        catch
-        {
-            // Ignore logging failures
-        }
+            PinDropdownScrollBarVisible(VisualTreeHelper.GetChild(node, i));
     }
 }

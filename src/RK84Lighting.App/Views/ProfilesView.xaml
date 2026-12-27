@@ -9,7 +9,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Margin="0,0,16,0">
-                <TextBlock Text="Profiles" FontSize="26" FontWeight="SemiBold" />
+                <TextBlock Text="Profiles" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="28" FontWeight="SemiBold" />
                 <TextBlock Text="Save, edit, apply, back up, and share RK84 lighting presets and per-key layouts" FontSize="12.5" Opacity="0.68" Margin="0,4,0,0" TextWrapping="Wrap" />
             </StackPanel>
             <ui:Button Grid.Column="1"

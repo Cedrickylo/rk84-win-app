@@ -1,5 +1,6 @@
 using RK84Lighting.Core.Automation;
 using RK84Lighting.Core.Hid;
+using RK84Lighting.Core.Ipc;
 using RK84Lighting.Core.Layout;
 using RK84Lighting.Core.Models;
 using RK84Lighting.Core.Storage;
@@ -259,5 +260,94 @@ public class Rk84ProtocolTests
         Assert.Contains(KeyBlockerService.VK_PRIOR, defaults);
         Assert.Contains(KeyBlockerService.VK_NEXT, defaults);
         Assert.Equal(4, defaults.Length);
+    }
+
+    [Fact]
+    public void IpcSerializer_RoundTripsCommandsAndEngineSnapshots()
+    {
+        var cmd = new IpcCommand
+        {
+            Type = IpcCommandType.ApplyManualState,
+            LightingState = new Rk84LightingState
+            {
+                Enabled = true,
+                Mode = Rk84LightMode.Breathing,
+                Brightness = 4,
+                Speed = 2,
+                SolidColor = new RgbColor(12, 180, 240)
+            }
+        };
+
+        var cmdJson = IpcSerializer.SerializeCommand(cmd);
+        var cmdBack = IpcSerializer.DeserializeCommand(cmdJson);
+        Assert.NotNull(cmdBack);
+        Assert.Equal(IpcCommandType.ApplyManualState, cmdBack!.Type);
+        Assert.Equal(Rk84LightMode.Breathing, cmdBack.LightingState!.Mode);
+        Assert.Equal(new RgbColor(12, 180, 240), cmdBack.LightingState.SolidColor);
+
+        var snap = new EngineSnapshot
+        {
+            ServiceProcessId = 4242,
+            IsConnected = true,
+            ConnectionTitle = "RK84N RGB",
+            LastSendStatus = "Applied Breathing (1 pkt)",
+            IsCapsLockActive = true,
+            LiveDeckColors = new Dictionary<int, RgbColor> { [2] = new RgbColor(255, 185, 0) }
+        };
+
+        var snapJson = IpcSerializer.SerializeSnapshot(snap);
+        var snapBack = IpcSerializer.DeserializeSnapshot(snapJson);
+        Assert.NotNull(snapBack);
+        Assert.Equal(4242, snapBack!.ServiceProcessId);
+        Assert.True(snapBack.IsConnected);
+        Assert.True(snapBack.IsCapsLockActive);
+        Assert.Equal(new RgbColor(255, 185, 0), snapBack.LiveDeckColors[2]);
+    }
+
+    [Fact]
+    public async Task IpcPipeTransport_TransfersCommandsAndSnapshotsAcrossPipe()
+    {
+        var pipeName = $"RK84Lighting_Test_{Guid.NewGuid():N}";
+        using var server = new IpcPipeServer(pipeName);
+        using var client = new IpcPipeClient(pipeName);
+
+        var cmdReceived = new TaskCompletionSource<IpcCommand>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var snapReceived = new TaskCompletionSource<EngineSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        server.CommandReceived += cmd =>
+        {
+            if (cmd.Type == IpcCommandType.SetQuickBrightness)
+            {
+                cmdReceived.TrySetResult(cmd);
+                server.SendSnapshot(new EngineSnapshot
+                {
+                    ServiceProcessId = Environment.ProcessId,
+                    IsConnected = true,
+                    LastSendStatus = $"Brightness {cmd.IntValue * 20}%"
+                });
+            }
+        };
+
+        client.SnapshotReceived += snap =>
+        {
+            if (snap.LastSendStatus == "Brightness 60%")
+                snapReceived.TrySetResult(snap);
+        };
+
+        var connectedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ServiceConnectionChanged += ok => { if (ok) connectedTcs.TrySetResult(true); };
+
+        server.Start();
+        client.Start();
+
+        Assert.True(await connectedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        client.SendCommand(new IpcCommand { Type = IpcCommandType.SetQuickBrightness, IntValue = 3 });
+
+        var receivedCmd = await cmdReceived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var receivedSnap = await snapReceived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(3, receivedCmd.IntValue);
+        Assert.Equal("Brightness 60%", receivedSnap.LastSendStatus);
     }
 }

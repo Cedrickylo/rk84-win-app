@@ -1,0 +1,163 @@
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+
+namespace RK84Lighting.App.Services;
+
+/// <summary>
+/// Direct Windows 11 DWM &amp; User32 window helper for hardware-accelerated Mica / solid fallback,
+/// genuine native DWM open/close transitions, and Windows 11 native WM_POINTER touch feedback control.
+/// </summary>
+public static class NativeWindowHelper
+{
+    public const int WM_SETTINGCHANGE = 0x001A;
+    public const int WM_TABLET_QUERYSYSTEMGESTURESTATUS = 0x02CC;
+
+    // Suppresses legacy tablet press-and-hold ring, tap feedback circles, barrel feedback, flicks, and forced touch UI
+    public const int TabletDisableTouchFeedbackFlags =
+        0x00000001 | // TABLET_DISABLE_PRESSANDHOLD
+        0x00000008 | // TABLET_DISABLE_PENTAPFEEDBACK
+        0x00000010 | // TABLET_DISABLE_PENBARRELFEEDBACK
+        0x00000200 | // TABLET_DISABLE_TOUCHUIFORCEOFF
+        0x00010000;  // TABLET_DISABLE_FLICKS
+
+    private const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+
+    private const int DWMSBT_NONE = 1;
+    private const int DWMSBT_MAINWINDOW = 2; // Windows 11 hardware Mica
+    private const int DWMWCP_ROUND = 2;
+
+    private const uint SPI_GETCONTACTVISUALIZATION = 0x2018;
+
+    private const int SW_RESTORE = 9;
+
+    // FEEDBACK_TYPE enum values (user32.dll SetWindowFeedbackSetting)
+    private static readonly uint[] TouchFeedbackTypes =
+    {
+        1,  // FEEDBACK_TOUCH_CONTACTVISUALIZATION
+        2,  // FEEDBACK_PEN_BARRELVISUALIZATION
+        3,  // FEEDBACK_PEN_TAP
+        4,  // FEEDBACK_PEN_DOUBLETAP
+        5,  // FEEDBACK_PEN_PRESSANDHOLD
+        6,  // FEEDBACK_PEN_RIGHTTAP
+        7,  // FEEDBACK_TOUCH_TAP
+        8,  // FEEDBACK_TOUCH_DOUBLETAP
+        9,  // FEEDBACK_TOUCH_PRESSANDHOLD
+        10, // FEEDBACK_TOUCH_RIGHTTAP
+        11  // FEEDBACK_GESTURE_PRESSANDTAP
+    };
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, out uint pvParam, uint fWinIni);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowFeedbackSetting(
+        IntPtr hwnd,
+        uint feedback,
+        uint dwFlags,
+        uint size,
+        ref int configuration);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowFeedbackSetting(
+        IntPtr hwnd,
+        uint feedback,
+        uint dwFlags,
+        uint size,
+        IntPtr configuration);
+
+    /// <summary>
+    /// Reads live whether Windows itself has touch contact visualization enabled
+    /// (Settings -> Accessibility -> Mouse pointer and touch -> Touch indicator).
+    /// </summary>
+    public static bool IsWindowsTouchIndicatorEnabled()
+    {
+        try
+        {
+            if (SystemParametersInfo(SPI_GETCONTACTVISUALIZATION, 0, out var contactVis, 0))
+                return contactVis != 0;
+        }
+        catch { }
+
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Control Panel\Cursors", writable: false);
+            if (key?.GetValue("ContactVisualization") is int contactVal)
+                return contactVal != 0;
+        }
+        catch { }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Syncs Win32 window touch/tap feedback circles with the user's Windows touch indicator setting.
+    /// When disabled in Windows, explicitly turns off all OS touch/tap/press-and-hold indicators for this HWND;
+    /// when enabled in Windows, resets to the OS default configuration.
+    /// </summary>
+    public static void ApplyTouchFeedbackSetting(IntPtr hwnd, bool enableFeedback)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        foreach (var fb in TouchFeedbackTypes)
+        {
+            try
+            {
+                if (enableFeedback)
+                {
+                    SetWindowFeedbackSetting(hwnd, fb, 0, 0, IntPtr.Zero);
+                }
+                else
+                {
+                    var off = 0;
+                    SetWindowFeedbackSetting(hwnd, fb, 0, sizeof(int), ref off);
+                }
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>
+    /// Configures native Windows 11 rounded corners, dark/light immersive titlebar,
+    /// DWM open/close transitions, and hardware Mica (or zero-overhead solid backdrop when disabled).
+    /// </summary>
+    public static void ApplyNativeBackdropAndTransitions(IntPtr hwnd, bool isDark, bool useMica)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        var disableTransitions = 0;
+        DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, ref disableTransitions, sizeof(int));
+
+        var corners = DWMWCP_ROUND;
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corners, sizeof(int));
+
+        var dark = isDark ? 1 : 0;
+        DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+
+        var backdrop = useMica ? DWMSBT_MAINWINDOW : DWMSBT_NONE;
+        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+    }
+
+    public static void NativeRestore(IntPtr hwnd)
+    {
+        if (hwnd != IntPtr.Zero)
+            ShowWindow(hwnd, SW_RESTORE);
+    }
+
+    public static void BringToForeground(IntPtr hwnd)
+    {
+        if (hwnd != IntPtr.Zero)
+            SetForegroundWindow(hwnd);
+    }
+}

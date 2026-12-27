@@ -1,25 +1,31 @@
+using System.Collections;
+using System.Collections.Concurrent;
 using System.IO;
+using System.Reflection;
+using System.Resources;
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Interop;
 
 namespace RK84Lighting.App.Services;
 
 /// <summary>
-/// Pure Win32 tray icon + native Windows 11 Dark/Light popup menu (TrackPopupMenuEx + uxtheme #135/#136)
-/// with live connected/disconnected icon switching and always-on USB HID device arrival/removal detection.
+/// 100% pure Win32 tray host + native Windows 11 Dark/Light popup menu (TrackPopupMenuEx + uxtheme #135/#136),
+/// live connected/disconnected icon switching, WM_HOTKEY host, USB HID device arrival/removal watcher,
+/// and Win32 message loop (ZERO WPF / DirectX / GPU assemblies loaded!).
 /// </summary>
 public sealed class NativeTrayService : IDisposable
 {
-    private const int WM_USER = 0x0400;
-    private const int WM_TRAYICON = WM_USER + 42;
     private const int WM_NULL = 0x0000;
-    private const int WM_DEVICECHANGE = 0x0219;
-    private const int WM_HOTKEY = 0x0312;
+    private const int WM_DESTROY = 0x0002;
+    private const int WM_CONTEXTMENU = 0x007B;
     private const int WM_LBUTTONUP = 0x0202;
     private const int WM_LBUTTONDBLCLK = 0x0203;
     private const int WM_RBUTTONUP = 0x0205;
-    private const int WM_CONTEXTMENU = 0x007B;
+    private const int WM_DEVICECHANGE = 0x0219;
+    private const int WM_HOTKEY = 0x0312;
+    private const int WM_USER = 0x0400;
+    private const int WM_TRAYICON = WM_USER + 42;
+    private const int WM_APP = 0x8000;
+    private const int WM_APP_INVOKE = WM_APP + 1;
     private const int NIN_SELECT = WM_USER + 0;
     private const int NIN_KEYSELECT = WM_USER + 1;
 
@@ -66,6 +72,36 @@ public sealed class NativeTrayService : IDisposable
     private const int CMD_TOGGLE_KEYBLOCK = 1004;
     private const int CMD_BRIGHT_BASE = 1100; // 1100..1105
     private const int CMD_EXIT = 1099;
+
+    private delegate IntPtr WndProcDelegate(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WNDCLASSEX
+    {
+        public uint cbSize;
+        public uint style;
+        public IntPtr lpfnWndProc;
+        public int cbClsExtra;
+        public int cbWndExtra;
+        public IntPtr hInstance;
+        public IntPtr hIcon;
+        public IntPtr hCursor;
+        public IntPtr hbrBackground;
+        public string? lpszMenuName;
+        public string lpszClassName;
+        public IntPtr hIconSm;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam;
+        public IntPtr lParam;
+        public uint time;
+        public POINT pt;
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct NOTIFYICONDATA
@@ -127,6 +163,45 @@ public sealed class NativeTrayService : IDisposable
         public uint cbSize;
         public RECT rcExclude;
     }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr GetModuleHandle(string? lpModuleName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern ushort RegisterClassEx(ref WNDCLASSEX lpwcx);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool UnregisterClass(string lpClassName, IntPtr hInstance);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateWindowEx(
+        uint dwExStyle,
+        string lpClassName,
+        string lpWindowName,
+        uint dwStyle,
+        int x, int y, int nWidth, int nHeight,
+        IntPtr hWndParent,
+        IntPtr hMenu,
+        IntPtr hInstance,
+        IntPtr lpParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr DefWindowProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll")]
+    private static extern bool TranslateMessage(ref MSG lpMsg);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr DispatchMessage(ref MSG lpMsg);
+
+    [DllImport("user32.dll")]
+    private static extern void PostQuitMessage(int nExitCode);
 
     [DllImport("uxtheme.dll", EntryPoint = "#135", SetLastError = true)]
     private static extern int SetPreferredAppMode(int preferredAppMode);
@@ -198,8 +273,12 @@ public sealed class NativeTrayService : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterWindowMessage(string lpString);
 
-    private readonly HwndSource _hwndSource;
+    private readonly string _className;
+    private readonly IntPtr _hInstance;
+    private readonly WndProcDelegate _wndProcDelegate;
     private readonly uint _taskbarCreatedMsg;
+    private readonly ConcurrentQueue<Action> _invokeQueue = new();
+    private IntPtr _hwnd;
     private IntPtr _devNotifyHandle;
     private IntPtr _hIconConnected;
     private IntPtr _hIconDisconnected;
@@ -209,7 +288,7 @@ public sealed class NativeTrayService : IDisposable
     private string _tooltip = "RK84 Lighting";
     private int _preferredAppMode = 1; // 1 = AllowDark
 
-    public IntPtr HostHandle => _hwndSource.Handle;
+    public IntPtr HostHandle => _hwnd;
 
     public Func<(bool IsConnected, string ModelName, bool LightingEnabled, bool WindowsSyncEnabled, int Brightness, bool KeyBlockerFeatureEnabled, bool KeyBlockerLocked)>? StateProvider { get; set; }
 
@@ -225,22 +304,63 @@ public sealed class NativeTrayService : IDisposable
     public NativeTrayService()
     {
         _taskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
+        _hInstance = GetModuleHandle(null);
+        _className = $"RK84Lighting_TrayHost_{Environment.ProcessId}";
+        _wndProcDelegate = WndProc;
 
-        var parameters = new HwndSourceParameters("RK84Lighting_TrayHost")
+        var wc = new WNDCLASSEX
         {
-            Width = 0,
-            Height = 0,
-            PositionX = 0,
-            PositionY = 0,
-            WindowStyle = 0
+            cbSize = (uint)Marshal.SizeOf<WNDCLASSEX>(),
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProcDelegate),
+            hInstance = _hInstance,
+            lpszClassName = _className
         };
-        _hwndSource = new HwndSource(parameters);
-        _hwndSource.AddHook(WndProc);
+
+        RegisterClassEx(ref wc);
+
+        // Top-level hidden zero-size window (required for WM_DEVICECHANGE broadcasts and TaskbarCreated)
+        _hwnd = CreateWindowEx(
+            0,
+            _className,
+            "RK84Lighting_TrayHost",
+            0,
+            0, 0, 0, 0,
+            IntPtr.Zero,
+            IntPtr.Zero,
+            _hInstance,
+            IntPtr.Zero);
 
         LoadIcons();
         RegisterHidDeviceNotifications();
         ApplyNativeMenuTheme("System");
         AddTrayIcon();
+    }
+
+    /// <summary>
+    /// Marshals an action onto the pure Win32 message-loop thread with zero busy waiting.
+    /// </summary>
+    public void Post(Action action)
+    {
+        if (_disposed || _hwnd == IntPtr.Zero) return;
+        _invokeQueue.Enqueue(action);
+        PostMessage(_hwnd, WM_APP_INVOKE, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    /// <summary>
+    /// Runs the native Win32 GetMessage loop (0% idle CPU kernel wait) until RequestQuit() is called.
+    /// </summary>
+    public void RunMessageLoop()
+    {
+        while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
+        {
+            TranslateMessage(ref msg);
+            DispatchMessage(ref msg);
+        }
+    }
+
+    public void RequestQuit()
+    {
+        Post(() => PostQuitMessage(0));
     }
 
     public void ApplyNativeMenuTheme(string preference)
@@ -261,7 +381,7 @@ public sealed class NativeTrayService : IDisposable
 
     public void UpdateState(bool isConnected, string tooltip)
     {
-        if (_disposed) return;
+        if (_disposed || _hwnd == IntPtr.Zero) return;
 
         var trimmed = tooltip.Length > 127 ? tooltip[..127] : tooltip;
         var iconChanged = _isConnected != isConnected;
@@ -282,7 +402,7 @@ public sealed class NativeTrayService : IDisposable
         var cx = Math.Max(16, GetSystemMetrics(SM_CXSMICON));
         var cy = Math.Max(16, GetSystemMetrics(SM_CYSMICON));
 
-        _hIconConnected = LoadIconFromPackResource("pack://application:,,,/Assets/app.ico", cx, cy);
+        _hIconConnected = LoadIconFromBamlResource("assets/app.ico", cx, cy);
         if (_hIconConnected == IntPtr.Zero)
         {
             var exePath = Environment.ProcessPath;
@@ -294,24 +414,41 @@ public sealed class NativeTrayService : IDisposable
             }
         }
 
-        _hIconDisconnected = LoadIconFromPackResource("pack://application:,,,/Assets/app_disconnected.ico", cx, cy);
+        _hIconDisconnected = LoadIconFromBamlResource("assets/app_disconnected.ico", cx, cy);
         if (_hIconDisconnected == IntPtr.Zero)
             _hIconDisconnected = _hIconConnected;
     }
 
-    private static IntPtr LoadIconFromPackResource(string packUri, int desiredWidth, int desiredHeight)
+    /// <summary>
+    /// Reads the ICO directly from the assembly's existing RK84Lighting.g.resources manifest
+    /// without loading WPF or duplicating icon bytes in storage.
+    /// </summary>
+    private static IntPtr LoadIconFromBamlResource(string resourceKey, int desiredWidth, int desiredHeight)
     {
         try
         {
-            var streamInfo = Application.GetResourceStream(new Uri(packUri, UriKind.Absolute));
-            if (streamInfo is null) return IntPtr.Zero;
+            var asm = Assembly.GetExecutingAssembly();
+            using var resStream = asm.GetManifestResourceStream("RK84Lighting.g.resources");
+            if (resStream is null) return IntPtr.Zero;
 
-            using var ms = new MemoryStream();
-            streamInfo.Stream.CopyTo(ms);
-            var bytes = ms.ToArray();
-            if (bytes.Length < 22) return IntPtr.Zero;
+            using var reader = new ResourceReader(resStream);
+            byte[]? bytes = null;
+            foreach (DictionaryEntry entry in reader)
+            {
+                if (entry.Key is string key && string.Equals(key, resourceKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (entry.Value is Stream s)
+                    {
+                        using var ms = new MemoryStream();
+                        s.CopyTo(ms);
+                        bytes = ms.ToArray();
+                    }
+                    break;
+                }
+            }
 
-            // Parse ICO directory to select the closest frame >= desiredWidth (crisp PNG-compressed ICO frame)
+            if (bytes is null || bytes.Length < 22) return IntPtr.Zero;
+
             var count = BitConverter.ToUInt16(bytes, 4);
             var bestOffset = 0;
             var bestSize = 0;
@@ -328,7 +465,6 @@ public sealed class NativeTrayService : IDisposable
                 var imgOffset = BitConverter.ToInt32(bytes, entryPos + 12);
                 if (imgOffset <= 0 || imgOffset + imgSize > bytes.Length) continue;
 
-                // Prefer smallest frame >= desiredWidth, otherwise largest available
                 var score = w >= desiredWidth ? (w - desiredWidth) : (1000 + (desiredWidth - w));
                 if (score < bestScore)
                 {
@@ -352,17 +488,19 @@ public sealed class NativeTrayService : IDisposable
 
     private void RegisterHidDeviceNotifications()
     {
+        if (_hwnd == IntPtr.Zero) return;
         var filter = new DEV_BROADCAST_DEVICEINTERFACE
         {
             dbcc_size = Marshal.SizeOf<DEV_BROADCAST_DEVICEINTERFACE>(),
             dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE,
             dbcc_classguid = GuidDevinterfaceHid
         };
-        _devNotifyHandle = RegisterDeviceNotification(_hwndSource.Handle, ref filter, DEVICE_NOTIFY_WINDOW_HANDLE);
+        _devNotifyHandle = RegisterDeviceNotification(_hwnd, ref filter, DEVICE_NOTIFY_WINDOW_HANDLE);
     }
 
     private void AddTrayIcon()
     {
+        if (_hwnd == IntPtr.Zero) return;
         var data = CreateNotifyIconData();
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         if (Shell_NotifyIcon(NIM_ADD, ref data))
@@ -376,7 +514,7 @@ public sealed class NativeTrayService : IDisposable
     private NOTIFYICONDATA CreateNotifyIconData() => new()
     {
         cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(),
-        hWnd = _hwndSource.Handle,
+        hWnd = _hwnd,
         uID = 1,
         uCallbackMessage = WM_TRAYICON,
         hIcon = _isConnected ? _hIconConnected : _hIconDisconnected,
@@ -385,9 +523,18 @@ public sealed class NativeTrayService : IDisposable
         szInfoTitle = string.Empty
     };
 
-    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    private IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
-        if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg)
+        if (msg == WM_APP_INVOKE)
+        {
+            while (_invokeQueue.TryDequeue(out var action))
+            {
+                try { action(); } catch { }
+            }
+            return IntPtr.Zero;
+        }
+
+        if (_taskbarCreatedMsg != 0 && msg == _taskbarCreatedMsg)
         {
             _added = false;
             AddTrayIcon();
@@ -398,16 +545,13 @@ public sealed class NativeTrayService : IDisposable
         {
             var evt = wParam.ToInt32();
             if (evt is DBT_DEVICEARRIVAL or DBT_DEVICEREMOVECOMPLETE or DBT_DEVNODES_CHANGED)
-            {
                 HidDeviceChanged?.Invoke();
-            }
             return IntPtr.Zero;
         }
 
         if (msg == WM_HOTKEY)
         {
             HotkeyPressed?.Invoke(wParam.ToInt32());
-            handled = true;
             return IntPtr.Zero;
         }
 
@@ -421,17 +565,21 @@ public sealed class NativeTrayService : IDisposable
                 case NIN_SELECT:
                 case NIN_KEYSELECT:
                     OpenRequested?.Invoke();
-                    handled = true;
-                    break;
+                    return IntPtr.Zero;
                 case WM_RBUTTONUP:
                 case WM_CONTEXTMENU:
                     ShowNativeContextMenu();
-                    handled = true;
-                    break;
+                    return IntPtr.Zero;
             }
         }
 
-        return IntPtr.Zero;
+        if (msg == WM_DESTROY)
+        {
+            PostQuitMessage(0);
+            return IntPtr.Zero;
+        }
+
+        return DefWindowProc(hwnd, msg, wParam, lParam);
     }
 
     private void ShowNativeContextMenu()
@@ -464,7 +612,6 @@ public sealed class NativeTrayService : IDisposable
             var activeBright = lightingOn ? Math.Clamp(brightness, 0, 5) : 0;
             CheckMenuRadioItem(hBrightnessSub, CMD_BRIGHT_BASE, CMD_BRIGHT_BASE + 5, (uint)(CMD_BRIGHT_BASE + activeBright), MF_BYCOMMAND);
 
-            // Connection status header
             var statusLabel = isConnected
                 ? $"{modelName} · Connected"
                 : "RK84 · Not connected (Standby)";
@@ -492,11 +639,11 @@ public sealed class NativeTrayService : IDisposable
             var id = new NOTIFYICONIDENTIFIER
             {
                 cbSize = (uint)Marshal.SizeOf<NOTIFYICONIDENTIFIER>(),
-                hWnd = _hwndSource.Handle,
+                hWnd = _hwnd,
                 uID = 1
             };
 
-            SetForegroundWindow(_hwndSource.Handle);
+            SetForegroundWindow(_hwnd);
 
             int cmd;
             const uint flags = TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_VERNEGANIMATION;
@@ -507,15 +654,15 @@ public sealed class NativeTrayService : IDisposable
                     cbSize = (uint)Marshal.SizeOf<TPMPARAMS>(),
                     rcExclude = iconRect
                 };
-                cmd = TrackPopupMenuEx(hMenu, flags, iconRect.Left, iconRect.Top, _hwndSource.Handle, ref tpm);
+                cmd = TrackPopupMenuEx(hMenu, flags, iconRect.Left, iconRect.Top, _hwnd, ref tpm);
             }
             else
             {
                 GetCursorPos(out var pt);
-                cmd = TrackPopupMenuEx(hMenu, flags, pt.X, pt.Y, _hwndSource.Handle, IntPtr.Zero);
+                cmd = TrackPopupMenuEx(hMenu, flags, pt.X, pt.Y, _hwnd, IntPtr.Zero);
             }
 
-            PostMessage(_hwndSource.Handle, WM_NULL, IntPtr.Zero, IntPtr.Zero);
+            PostMessage(_hwnd, WM_NULL, IntPtr.Zero, IntPtr.Zero);
 
             if (cmd == CMD_OPEN)
                 OpenRequested?.Invoke();
@@ -547,7 +694,7 @@ public sealed class NativeTrayService : IDisposable
             _devNotifyHandle = IntPtr.Zero;
         }
 
-        if (_added)
+        if (_added && _hwnd != IntPtr.Zero)
         {
             var data = CreateNotifyIconData();
             Shell_NotifyIcon(NIM_DELETE, ref data);
@@ -562,7 +709,12 @@ public sealed class NativeTrayService : IDisposable
         _hIconConnected = IntPtr.Zero;
         _hIconDisconnected = IntPtr.Zero;
 
-        _hwndSource.RemoveHook(WndProc);
-        _hwndSource.Dispose();
+        if (_hwnd != IntPtr.Zero)
+        {
+            DestroyWindow(_hwnd);
+            _hwnd = IntPtr.Zero;
+        }
+
+        UnregisterClass(_className, _hInstance);
     }
 }

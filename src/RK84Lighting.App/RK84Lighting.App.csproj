@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
     <AssemblyName>RK84Lighting</AssemblyName>
     <RootNamespace>RK84Lighting.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -29,6 +30,8 @@
   <ItemGroup>
     <!-- Leverages .NET 11's fixed WeakEventTable memory reclamation for lazily mounted/unmounted WPF views -->
     <RuntimeHostConfigurationOption Include="Switch.System.Windows.EnableWeakEventMemoryImprovements" Value="true" />
+    <!-- Opt into Windows 10/11 native WM_POINTER input stack instead of legacy WISP mouse-emulated touch -->
+    <RuntimeHostConfigurationOption Include="Switch.System.Windows.Input.Stylus.EnablePointerSupport" Value="true" />
   </ItemGroup>
 
   <ItemGroup>

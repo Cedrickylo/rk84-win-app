@@ -5,17 +5,20 @@
                  xmlns:controls="clr-namespace:RK84Lighting.App.Controls"
                  Title="RK84 Lighting"
                  Icon="pack://application:,,,/Assets/app.ico"
+                 FontFamily="Segoe UI Variable Text, Segoe UI"
+                 TextOptions.TextFormattingMode="Ideal"
+                 RenderOptions.BitmapScalingMode="HighQuality"
                  Width="1040"
                  Height="740"
-                 MinWidth="780"
-                 MinHeight="580"
+                 MinWidth="760"
+                 MinHeight="560"
                  WindowStartupLocation="CenterScreen"
                  ExtendsContentIntoTitleBar="True"
                  WindowBackdropType="Mica"
                  WindowCornerPreference="Round">
 
     <Window.Resources>
-        <!-- Authentic Windows 11 Settings Sidebar Item Style with 3px vertical accent indicator pill -->
+        <!-- Authentic Windows 11 Settings Sidebar Item (pill rendered as a single gliding overlay!) -->
         <Style x:Key="Win11NavItemStyle" TargetType="ListBoxItem">
             <Setter Property="Height" Value="36" />
             <Setter Property="Margin" Value="0,2" />
@@ -29,24 +32,9 @@
                     <ControlTemplate TargetType="ListBoxItem">
                         <Grid>
                             <Border x:Name="Plate"
-                                    CornerRadius="6"
+                                    CornerRadius="5"
                                     Background="{TemplateBinding Background}"
                                     SnapsToDevicePixels="True" />
-                            <!-- Windows 11 left accent pill -->
-                            <Border x:Name="ActivePill"
-                                    Width="3"
-                                    Height="16"
-                                    CornerRadius="1.5"
-                                    HorizontalAlignment="Left"
-                                    VerticalAlignment="Center"
-                                    Margin="1,0,0,0"
-                                    Background="{DynamicResource SystemAccentColorSecondaryBrush}"
-                                    Opacity="0"
-                                    RenderTransformOrigin="0.5,0.5">
-                                <Border.RenderTransform>
-                                    <ScaleTransform x:Name="PillScale" ScaleY="0.2" />
-                                </Border.RenderTransform>
-                            </Border>
                             <ContentPresenter Margin="{TemplateBinding Padding}"
                                               VerticalAlignment="Center"
                                               HorizontalAlignment="Stretch" />
@@ -57,39 +45,6 @@
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="Plate" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="ActivePill"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             To="1"
-                                                             Duration="0:0:0.14" />
-                                            <DoubleAnimation Storyboard.TargetName="PillScale"
-                                                             Storyboard.TargetProperty="ScaleY"
-                                                             From="0.25"
-                                                             To="1"
-                                                             Duration="0:0:0.18">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <CubicEase EasingMode="EaseOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="ActivePill"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             To="0"
-                                                             Duration="0:0:0.12" />
-                                            <DoubleAnimation Storyboard.TargetName="PillScale"
-                                                             Storyboard.TargetProperty="ScaleY"
-                                                             To="0.25"
-                                                             Duration="0:0:0.12" />
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
                             </Trigger>
                             <MultiTrigger>
                                 <MultiTrigger.Conditions>
@@ -113,29 +68,72 @@
 
         <!-- Native Windows 11 Title Bar -->
         <ui:TitleBar Grid.Row="0"
+                     Height="38"
                      Title="RK84 Lighting"
                      ShowMaximize="True"
                      ShowMinimize="True">
             <ui:TitleBar.Icon>
-                <ui:ImageIcon Source="pack://application:,,,/Assets/app.ico" Width="18" Height="18" Margin="0,0,4,0" />
+                <ui:ImageIcon Source="pack://application:,,,/Assets/app.ico" Width="16" Height="16" Margin="0,0,6,0" />
             </ui:TitleBar.Icon>
         </ui:TitleBar>
 
-        <!-- Main Shell -->
+        <!-- Authentic Windows 11 Settings Shell (seamless Mica canvas, no heavy vertical divider) -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="228" />
+                <ColumnDefinition Width="244" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- Left Navigation Rail -->
-            <Border Grid.Column="0"
-                    Padding="12,8,12,12"
-                    BorderThickness="0,0,1,0"
-                    BorderBrush="{DynamicResource ControlElevationBorderBrush}">
+            <!-- Left Navigation Rail with Gliding Windows 11 Accent Pill -->
+            <Grid x:Name="SidebarHost" Grid.Column="0" Margin="12,4,8,12">
                 <DockPanel LastChildFill="True">
 
-                    <!-- Footer: Settings + Quiet Connection Status -->
+                    <!-- Top Device Identity Header (Windows 11 Settings style) -->
+                    <Border DockPanel.Dock="Top"
+                            Padding="10,8"
+                            Margin="0,0,0,12"
+                            CornerRadius="6"
+                            Background="Transparent">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0" Width="32" Height="32" Margin="0,0,12,0" VerticalAlignment="Center">
+                                <Image Source="pack://application:,,,/Assets/app.ico" Width="28" Height="28" />
+                                <Ellipse Width="9"
+                                         Height="9"
+                                         HorizontalAlignment="Right"
+                                         VerticalAlignment="Bottom"
+                                         Stroke="{DynamicResource ApplicationBackgroundBrush}"
+                                         StrokeThickness="1.5">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="#D98A18" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                                                    <Setter Property="Fill" Value="#30B85A" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                            </Grid>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding ActiveDevice.ModelName, FallbackValue='RK84 Standby', TargetNullValue='RK84 Standby'}"
+                                           FontSize="13.5"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding LastSendStatus}"
+                                           FontSize="11.5"
+                                           Opacity="0.65"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding LastSendStatus}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Footer: Settings -->
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
                         <ListBox x:Name="FooterNavList"
                                  Background="Transparent"
@@ -144,45 +142,11 @@
                                  SelectionChanged="FooterNavList_SelectionChanged">
                             <ListBoxItem Tag="Settings">
                                 <StackPanel Orientation="Horizontal">
-                                    <ui:SymbolIcon Symbol="Settings20" FontSize="16" Width="20" Margin="0,0,10,0" Opacity="0.88" />
+                                    <ui:SymbolIcon Symbol="Settings20" FontSize="16" Width="20" Margin="0,0,12,0" Opacity="0.88" />
                                     <TextBlock Text="Settings" VerticalAlignment="Center" FontSize="13.5" />
                                 </StackPanel>
                             </ListBoxItem>
                         </ListBox>
-
-                        <Border Margin="0,12,0,0"
-                                Padding="12,8"
-                                CornerRadius="8"
-                                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1">
-                            <StackPanel>
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Width="7" Height="7" Margin="0,0,8,0" VerticalAlignment="Center">
-                                        <Ellipse.Style>
-                                            <Style TargetType="Ellipse">
-                                                <Setter Property="Fill" Value="#D99B00" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsConnected}" Value="True">
-                                                        <Setter Property="Fill" Value="#30B85A" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Ellipse.Style>
-                                    </Ellipse>
-                                    <TextBlock Text="{Binding ActiveDevice.ModelName, FallbackValue='RK84 offline', TargetNullValue='RK84 offline'}"
-                                               FontSize="12"
-                                               FontWeight="Medium"
-                                               TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                                <TextBlock Text="{Binding LastSendStatus}"
-                                           FontSize="11"
-                                           Opacity="0.65"
-                                           Margin="0,4,0,0"
-                                           TextTrimming="CharacterEllipsis"
-                                           ToolTip="{Binding LastSendStatus}" />
-                            </StackPanel>
-                        </Border>
                     </StackPanel>
 
                     <!-- Primary Navigation Items -->
@@ -194,53 +158,73 @@
                              SelectionChanged="PrimaryNavList_SelectionChanged">
                         <ListBoxItem Tag="Home">
                             <StackPanel Orientation="Horizontal">
-                                <ui:SymbolIcon Symbol="Home20" FontSize="16" Width="20" Margin="0,0,10,0" Opacity="0.88" />
+                                <ui:SymbolIcon Symbol="Home20" FontSize="16" Width="20" Margin="0,0,12,0" Opacity="0.88" />
                                 <TextBlock Text="Home" VerticalAlignment="Center" FontSize="13.5" />
                             </StackPanel>
                         </ListBoxItem>
                         <ListBoxItem Tag="Lighting">
                             <StackPanel Orientation="Horizontal">
-                                <ui:SymbolIcon Symbol="Lightbulb20" FontSize="16" Width="20" Margin="0,0,10,0" Opacity="0.88" />
+                                <ui:SymbolIcon Symbol="Lightbulb20" FontSize="16" Width="20" Margin="0,0,12,0" Opacity="0.88" />
                                 <TextBlock Text="Lighting" VerticalAlignment="Center" FontSize="13.5" />
                             </StackPanel>
                         </ListBoxItem>
                         <ListBoxItem Tag="PerKey">
                             <StackPanel Orientation="Horizontal">
-                                <ui:SymbolIcon Symbol="Color20" FontSize="16" Width="20" Margin="0,0,10,0" Opacity="0.88" />
+                                <ui:SymbolIcon Symbol="Color20" FontSize="16" Width="20" Margin="0,0,12,0" Opacity="0.88" />
                                 <TextBlock Text="Per-Key Studio" VerticalAlignment="Center" FontSize="13.5" />
                             </StackPanel>
                         </ListBoxItem>
                         <ListBoxItem Tag="WindowsSync">
                             <StackPanel Orientation="Horizontal">
-                                <ui:SymbolIcon Symbol="Window20" FontSize="16" Width="20" Margin="0,0,10,0" Opacity="0.88" />
+                                <ui:SymbolIcon Symbol="Window20" FontSize="16" Width="20" Margin="0,0,12,0" Opacity="0.88" />
                                 <TextBlock Text="Windows Sync" VerticalAlignment="Center" FontSize="13.5" />
                             </StackPanel>
                         </ListBoxItem>
                         <ListBoxItem Tag="Automation">
                             <StackPanel Orientation="Horizontal">
-                                <ui:SymbolIcon Symbol="Flash20" FontSize="16" Width="20" Margin="0,0,10,0" Opacity="0.88" />
+                                <ui:SymbolIcon Symbol="Flash20" FontSize="16" Width="20" Margin="0,0,12,0" Opacity="0.88" />
                                 <TextBlock Text="Automation" VerticalAlignment="Center" FontSize="13.5" />
                             </StackPanel>
                         </ListBoxItem>
                         <ListBoxItem Tag="Profiles">
                             <StackPanel Orientation="Horizontal">
-                                <ui:SymbolIcon Symbol="Bookmark20" FontSize="16" Width="20" Margin="0,0,10,0" Opacity="0.88" />
+                                <ui:SymbolIcon Symbol="Bookmark20" FontSize="16" Width="20" Margin="0,0,12,0" Opacity="0.88" />
                                 <TextBlock Text="Profiles" VerticalAlignment="Center" FontSize="13.5" />
                             </StackPanel>
                         </ListBoxItem>
                     </ListBox>
                 </DockPanel>
-            </Border>
 
-            <!-- Smooth-Scrolling Lazy Content Host with Page Entrance Transitions -->
+                <!-- Single Gliding Windows 11 NavigationView Vertical Accent Pill -->
+                <Border x:Name="FloatingNavPill"
+                        Width="3"
+                        Height="16"
+                        CornerRadius="1.5"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        Margin="1,0,0,0"
+                        IsHitTestVisible="False"
+                        Background="{DynamicResource SystemAccentColorSecondaryBrush}"
+                        RenderTransformOrigin="0.5,0.5">
+                    <Border.RenderTransform>
+                        <TransformGroup>
+                            <ScaleTransform x:Name="NavPillScale" ScaleY="1" />
+                            <TranslateTransform x:Name="NavPillTranslate" Y="0" />
+                        </TransformGroup>
+                    </Border.RenderTransform>
+                </Border>
+            </Grid>
+
+            <!-- Native Touch / Precision Touchpad / Smooth Mouse Scrolling Content Host -->
             <ScrollViewer x:Name="MainScrollViewer"
                           Grid.Column="1"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
+                          PanningMode="VerticalOnly"
                           controls:SmoothScrollBehavior.IsEnabled="True"
-                          Padding="28,16,28,32">
+                          Padding="28,12,32,32">
                 <ContentControl x:Name="PageHost"
-                                MaxWidth="920"
+                                MaxWidth="940"
                                 HorizontalContentAlignment="Stretch"
                                 VerticalContentAlignment="Top">
                     <ContentControl.RenderTransform>

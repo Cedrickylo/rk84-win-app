@@ -6,6 +6,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using RK84Lighting.App.Controls;
 using RK84Lighting.App.Services;
 using RK84Lighting.App.ViewModels;
 using RK84Lighting.App.Views;
@@ -119,6 +120,13 @@ public partial class MainWindow : FluentWindow
             NativeWindowHelper.ApplyNativeBackdropAndTransitions(hwnd, isDark, useMica);
     }
 
+    protected override void OnManipulationBoundaryFeedback(ManipulationBoundaryFeedbackEventArgs e)
+    {
+        // Suppress WPF's legacy Win7 HwndPanningFeedback (BeginPanningFeedback/UpdatePanningFeedback)
+        // so touch overscrolling never physically moves or bounces the OS window frame.
+        e.Handled = true;
+    }
+
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
@@ -127,7 +135,11 @@ public partial class MainWindow : FluentWindow
         NativeWindowHelper.ApplyTouchFeedbackSetting(hwnd, NativeWindowHelper.IsWindowsTouchIndicatorEnabled());
 
         _hwndSource = HwndSource.FromHwnd(hwnd);
-        _hwndSource?.AddHook(WndProc);
+        if (_hwndSource is not null)
+        {
+            _hwndSource.AddHook(WndProc);
+            CooperativeTouchMouseService.Attach(_hwndSource);
+        }
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -290,6 +302,7 @@ public partial class MainWindow : FluentWindow
         UserControl view;
         if (string.Equals(section, "PerKey", StringComparison.OrdinalIgnoreCase))
         {
+            _viewModel.EnsurePerKeyEditorInitialized();
             view = new PerKeyView();
         }
         else if (!_pageCache.TryGetValue(section, out view!))
@@ -307,6 +320,7 @@ public partial class MainWindow : FluentWindow
         }
 
         PageHost.Content = view;
+        SmoothScrollBehavior.ResetOverscroll(MainScrollViewer);
         MainScrollViewer.ScrollToVerticalOffset(0);
         if (animate)
             PlayPageEntranceTransition();

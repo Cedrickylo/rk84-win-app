@@ -58,6 +58,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private AppStateDocument _document;
     private bool _isInitializing = true;
     private bool _suppressSend;
+    private bool _perKeyCapsInitialized;
+    private bool _startWithWindowsChecked;
 
     // --- Device State ---
     [ObservableProperty] private Rk84DeviceInfo? _activeDevice;
@@ -232,7 +234,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public event Action<string>? ThemeChangeRequested;
     public event Action<string>? NavigateRequested;
 
-    public MainViewModel()
+    public MainViewModel(IpcPipeClient? prewarmedIpc = null)
     {
         _dispatcher = Dispatcher.CurrentDispatcher;
 
@@ -243,18 +245,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SendManualStateCommand();
         };
 
-        // Load cached state immediately for instant 0ms first paint while Named Pipe connects (~2ms)
-        _document = _store.Load();
-        _windowsSnapshot = DynamicLightingMapper.ReadCurrentSnapshot();
-
-        InitializeKeyCapCollections(_document.ActiveState.PerKeyColors);
-        ApplyDocumentToProperties(_document, updatePerKeyEditor: true);
-        UpdateWindowsSnapshotSummary();
-        SyncLiveDeckPreviewLocal();
+        var alreadyReceivedSnap = prewarmedIpc?.LatestSnapshot;
+        if (alreadyReceivedSnap is not null)
+        {
+            // Pre-warmed Named Pipe already delivered live state while WPF was initializing — skip redundant disk read!
+            _document = alreadyReceivedSnap.Document ?? new AppStateDocument();
+            _windowsSnapshot = alreadyReceivedSnap.WindowsSnapshot ?? DynamicLightingMapper.ReadCurrentSnapshot();
+            InitializeLiveDeckCollection(_document.ActiveState.PerKeyColors);
+            ApplyServiceSnapshot(alreadyReceivedSnap);
+        }
+        else
+        {
+            // Instant first-paint fallback from local state while Named Pipe finishes connecting (~2ms)
+            _document = _store.Load();
+            _windowsSnapshot = DynamicLightingMapper.ReadCurrentSnapshot();
+            InitializeLiveDeckCollection(_document.ActiveState.PerKeyColors);
+            ApplyDocumentToProperties(_document, updatePerKeyEditor: false);
+            UpdateWindowsSnapshotSummary();
+            SyncLiveDeckPreviewLocal();
+        }
 
         _isInitializing = false;
 
-        _ipcClient = new IpcPipeClient(
+        _ipcClient = prewarmedIpc ?? new IpcPipeClient(
             IpcConstants.PipeName,
             ensureServiceRunning: () => ProcessLauncher.EnsureServiceRunning(waitReadyMs: 1500));
 
@@ -268,7 +281,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     LastSendStatus = "Reconnecting to background service...";
             });
 
-        _ipcClient.Start();
+        if (prewarmedIpc is null)
+            _ipcClient.Start();
+        else if (prewarmedIpc.LatestSnapshot is not null && !ReferenceEquals(prewarmedIpc.LatestSnapshot, alreadyReceivedSnap))
+            ApplyServiceSnapshot(prewarmedIpc.LatestSnapshot);
     }
 
     public void RequestServiceShutdown()
@@ -276,17 +292,34 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.ShutdownService });
     }
 
-    private void InitializeKeyCapCollections(Dictionary<int, RgbColor> savedColors)
+    private void InitializeLiveDeckCollection(Dictionary<int, RgbColor> savedColors)
     {
-        KeyCaps.Clear();
         LiveDeckKeyCaps.Clear();
         foreach (var def in Rk84KeyMap.Keys)
         {
             var col = savedColors.TryGetValue(def.BufferIndex, out var existing)
                 ? existing
                 : RgbColor.WindowsBlue;
-            KeyCaps.Add(new KeyCapViewModel(def, col));
             LiveDeckKeyCaps.Add(new KeyCapViewModel(def, col));
+        }
+    }
+
+    /// <summary>
+    /// Lazily materializes the 84 interactive Per-Key Studio ViewModels only when Per-Key Studio is opened.
+    /// </summary>
+    public void EnsurePerKeyEditorInitialized()
+    {
+        if (_perKeyCapsInitialized) return;
+        _perKeyCapsInitialized = true;
+
+        var savedColors = _document.ActiveState.PerKeyColors;
+        KeyCaps.Clear();
+        foreach (var def in Rk84KeyMap.Keys)
+        {
+            var col = savedColors.TryGetValue(def.BufferIndex, out var existing)
+                ? existing
+                : RgbColor.WindowsBlue;
+            KeyCaps.Add(new KeyCapViewModel(def, col));
         }
     }
 
@@ -365,7 +398,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RainbowColors = doc.ActiveState.RainbowColors;
         SetColorRgb(doc.ActiveState.SolidColor);
 
-        if (updatePerKeyEditor && doc.ActiveState.PerKeyColors.Count > 0)
+        if (updatePerKeyEditor && _perKeyCapsInitialized && doc.ActiveState.PerKeyColors.Count > 0)
         {
             foreach (var kc in KeyCaps)
                 kc.Color = doc.ActiveState.PerKeyColors.TryGetValue(kc.BufferIndex, out var c) ? c : RgbColor.Black;
@@ -418,11 +451,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 item.IsSelected = savedBlocked.Contains(item.VirtualKeyCode);
         }
 
-        StartWithWindows = AppStateStore.IsStartWithWindowsEnabled();
+        if (!_startWithWindowsChecked)
+        {
+            _startWithWindowsChecked = true;
+            StartWithWindows = AppStateStore.IsStartWithWindowsEnabled();
+        }
         StartMinimizedToTray = doc.Preferences.StartMinimizedToTray;
         MinimizeToTrayOnClose = doc.Preferences.MinimizeToTrayOnClose;
         EnableMicaBackdrop = doc.Preferences.EnableMicaBackdrop;
-        IsWindowsTransparencyEnabled = DynamicLightingMapper.ReadTransparencyEnabled();
+        IsWindowsTransparencyEnabled = WindowsSnapshot.TransparencyEnabled;
         ThemeIndex = doc.Preferences.Theme switch { "Dark" => 1, "Light" => 2, _ => 0 };
 
         // Preserve editor target while user is actively editing a profile
@@ -431,17 +468,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var prevNightId = doc.NightSchedule.NightProfileId;
             var prevNewRuleId = NewRuleProfile?.Id;
 
-            Profiles.Clear();
-            foreach (var p in doc.Profiles)
-                Profiles.Add(p);
+            if (!ProfilesMatch(Profiles, doc.Profiles))
+            {
+                Profiles.Clear();
+                foreach (var p in doc.Profiles)
+                    Profiles.Add(p);
+            }
 
             SelectedNightProfile = Profiles.FirstOrDefault(p => p.Id == prevNightId);
             NewRuleProfile = Profiles.FirstOrDefault(p => p.Id == prevNewRuleId) ?? Profiles.FirstOrDefault();
         }
 
-        AppRules.Clear();
-        foreach (var r in doc.AppRules)
-            AppRules.Add(r);
+        if (!AppRulesMatch(AppRules, doc.AppRules))
+        {
+            AppRules.Clear();
+            foreach (var r in doc.AppRules)
+                AppRules.Add(r);
+        }
     }
 
     private void SetColorRgb(RgbColor color)
@@ -500,8 +543,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             RgbColor col;
             if (!LightingEnabled)
                 col = RgbColor.Black;
-            else if (SelectedMode.Mode == Rk84LightMode.Custom && i < KeyCaps.Count)
-                col = KeyCaps[i].Color;
+            else if (SelectedMode.Mode == Rk84LightMode.Custom)
+            {
+                if (_perKeyCapsInitialized && i < KeyCaps.Count)
+                    col = KeyCaps[i].Color;
+                else
+                    col = _document.ActiveState.PerKeyColors.TryGetValue(kc.BufferIndex, out var saved) ? saved : RgbColor.Black;
+            }
             else if (RainbowColors)
                 col = HsvToRgb((kc.X / Rk84KeyMap.TotalUnitsWidth) * 300.0, 0.85, 1.0);
             else
@@ -740,6 +788,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void FillPerKeyZone(string zone)
     {
+        EnsurePerKeyEditorInitialized();
         var targetIndices = zone switch
         {
             "All" => Rk84KeyMap.Keys.Select(k => k.BufferIndex).ToHashSet(),
@@ -777,6 +826,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void SavePerKeyToKeyboard()
     {
+        EnsurePerKeyEditorInitialized();
         _suppressSend = true;
         EnableWindowsSync = false;
         SelectedMode = Modes.First(m => m.Mode == Rk84LightMode.Custom);
@@ -1122,8 +1172,38 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Sleep = SleepIndex + 1,
         RainbowColors = RainbowColors,
         SolidColor = CurrentSolidColor,
-        PerKeyColors = KeyCaps.ToDictionary(k => k.BufferIndex, k => k.Color)
+        PerKeyColors = _perKeyCapsInitialized
+            ? KeyCaps.ToDictionary(k => k.BufferIndex, k => k.Color)
+            : new Dictionary<int, RgbColor>(_document.ActiveState.PerKeyColors)
     };
+
+    private static bool ProfilesMatch(ObservableCollection<SavedLightingProfile> current, List<SavedLightingProfile> incoming)
+    {
+        if (current.Count != incoming.Count) return false;
+        for (var i = 0; i < current.Count; i++)
+        {
+            var a = current[i];
+            var b = incoming[i];
+            if (a.Id != b.Id || a.Name != b.Name || a.Description != b.Description ||
+                a.State.Mode != b.State.Mode || a.State.Brightness != b.State.Brightness ||
+                a.State.SolidColor != b.State.SolidColor || a.State.RainbowColors != b.State.RainbowColors)
+                return false;
+        }
+        return true;
+    }
+
+    private static bool AppRulesMatch(ObservableCollection<AppProfileRule> current, List<AppProfileRule> incoming)
+    {
+        if (current.Count != incoming.Count) return false;
+        for (var i = 0; i < current.Count; i++)
+        {
+            var a = current[i];
+            var b = incoming[i];
+            if (a.Id != b.Id || a.ProcessName != b.ProcessName || a.ProfileId != b.ProfileId || a.Enabled != b.Enabled)
+                return false;
+        }
+        return true;
+    }
 
     private void PushConfigUpdate()
     {

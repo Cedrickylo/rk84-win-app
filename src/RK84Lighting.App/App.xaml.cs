@@ -25,6 +25,7 @@ public partial class App : Application
         AppContext.SetSwitch("Switch.System.Windows.Input.Stylus.EnablePointerSupport", true);
     }
 
+    private readonly IpcPipeClient? _prewarmedIpc;
     private Mutex? _uiMutex;
     private EventWaitHandle? _activateSignal;
     private EventWaitHandle? _shutdownSignal;
@@ -33,9 +34,25 @@ public partial class App : Application
     private MainWindow? _mainWindow;
     private bool _isShuttingDown;
 
+    public App(IpcPipeClient? prewarmedIpc = null)
+    {
+        _prewarmedIpc = prewarmedIpc;
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // Enable Windows 11 cooperative touch + physical mouse handling across all windows & popups
+        CooperativeTouchMouseService.Initialize();
+
+        // Suppress legacy Windows 7 window-shifting boundary feedback (HwndPanningFeedback) on every
+        // ScrollViewer (main view, nested views, ListBoxes, and ComboBox dropdowns) so touch overscrolling
+        // never moves the OS window frame, matching modern Windows 11 / WinUI 3 behavior.
+        EventManager.RegisterClassHandler(
+            typeof(System.Windows.Controls.ScrollViewer),
+            UIElement.ManipulationBoundaryFeedbackEvent,
+            new EventHandler<System.Windows.Input.ManipulationBoundaryFeedbackEventArgs>((_, args) => args.Handled = true));
 
         // Configure every ComboBox with:
         // - Always-visible Fluent scrollbar when scrollable
@@ -76,6 +93,7 @@ public partial class App : Application
         _uiMutex = new Mutex(true, IpcConstants.UiMutexName, out var isFirstUi);
         if (!isFirstUi)
         {
+            _prewarmedIpc?.Dispose();
             ProcessLauncher.TrySignalUiActivate();
             Shutdown(0);
             return;
@@ -88,7 +106,7 @@ public partial class App : Application
 
         try
         {
-            _viewModel = new MainViewModel();
+            _viewModel = new MainViewModel(_prewarmedIpc);
             _viewModel.ThemeChangeRequested += ApplyThemeAndBackdrop;
             ApplyThemeAndBackdrop(_viewModel.CurrentThemePreference);
 
@@ -190,6 +208,7 @@ public partial class App : Application
         _isShuttingDown = true;
 
         try { _signalCts?.Cancel(); } catch { }
+        try { CooperativeTouchMouseService.Shutdown(); } catch { }
         try { _mainWindow?.Close(); } catch { }
         _mainWindow = null;
         try { _viewModel?.Dispose(); } catch { }
@@ -271,6 +290,7 @@ public partial class App : Application
         {
             if (PresentationSource.FromVisual(popup.Child) is HwndSource popupSource)
             {
+                CooperativeTouchMouseService.Attach(popupSource);
                 NativeWindowHelper.ApplyTouchFeedbackSetting(
                     popupSource.Handle,
                     NativeWindowHelper.IsWindowsTouchIndicatorEnabled());
@@ -283,6 +303,7 @@ public partial class App : Application
             {
                 if (PresentationSource.FromVisual(popup.Child) is HwndSource loadedPopupSource)
                 {
+                    CooperativeTouchMouseService.Attach(loadedPopupSource);
                     NativeWindowHelper.ApplyTouchFeedbackSetting(
                         loadedPopupSource.Handle,
                         NativeWindowHelper.IsWindowsTouchIndicatorEnabled());

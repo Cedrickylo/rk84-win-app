@@ -158,9 +158,11 @@ public sealed class IpcPipeClient : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private volatile StreamWriter? _writer;
+    private volatile EngineSnapshot? _latestSnapshot;
     private bool _disposed;
 
     public bool IsConnectedToService => _writer is not null;
+    public EngineSnapshot? LatestSnapshot => _latestSnapshot;
 
     public event Action<EngineSnapshot>? SnapshotReceived;
     public event Action<bool>? ServiceConnectionChanged;
@@ -253,7 +255,10 @@ public sealed class IpcPipeClient : IDisposable
                     {
                         var snap = IpcSerializer.DeserializeSnapshot(line);
                         if (snap is not null)
+                        {
+                            _latestSnapshot = snap;
                             SnapshotReceived?.Invoke(snap);
+                        }
                     }
                     catch
                     {

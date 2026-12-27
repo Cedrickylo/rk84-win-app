@@ -21,6 +21,7 @@ $publishArgs = @(
     "-r", "win-x64",
     "--self-contained", $sc,
     "-p:PublishSingleFile=true",
+    "-p:PublishReadyToRun=true",
     "-p:SatelliteResourceLanguages=en",
     "-p:DebugType=none",
     "-p:DebugSymbols=false",

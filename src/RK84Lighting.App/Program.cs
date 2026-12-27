@@ -1,5 +1,8 @@
+using System.IO;
+using System.Runtime;
 using System.Runtime.CompilerServices;
 using RK84Lighting.App.Services;
+using RK84Lighting.Core.Ipc;
 
 namespace RK84Lighting.App;
 
@@ -41,10 +44,28 @@ public static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static int RunWpfUiProcess()
     {
+        // Enable .NET 11 Multicore JIT profile caching inside %AppData%\RK84Lighting (cleaned on uninstall)
+        try
+        {
+            var profileDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "RK84Lighting");
+            Directory.CreateDirectory(profileDir);
+            ProfileOptimization.SetProfileRoot(profileDir);
+            ProfileOptimization.StartProfile("ui.jitprofile");
+        }
+        catch { }
+
+        // Start Named Pipe IPC handshake in parallel while WPF & WPF-UI load
+        var prewarmedIpc = new IpcPipeClient(
+            IpcConstants.PipeName,
+            ensureServiceRunning: () => ProcessLauncher.EnsureServiceRunning(waitReadyMs: 1500));
+        prewarmedIpc.Start();
+
         // Enable native Windows 10/11 WM_POINTER input stack before WPF initializes
         AppContext.SetSwitch("Switch.System.Windows.Input.Stylus.EnablePointerSupport", true);
 
-        var app = new App();
+        var app = new App(prewarmedIpc);
         app.InitializeComponent();
         return app.Run();
     }

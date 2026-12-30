@@ -1,0 +1,286 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish (e.g. v1.2.0). Leave empty to use <Version> from RK84Lighting.App.csproj.'
+        required: false
+        type: string
+      draft:
+        description: 'Create as a draft release'
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: 'Mark as a pre-release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Publish Windows Release
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          if ($env:EVENT_NAME -eq 'push') {
+            $tag = $env:REF_NAME.Trim()
+            $isDraft = $false
+            $isPrerelease = $false
+          } else {
+            $inputTag = if ($null -ne $env:INPUT_TAG) { $env:INPUT_TAG.Trim() } else { '' }
+            if ([string]::IsNullOrWhiteSpace($inputTag)) {
+              [xml]$csproj = Get-Content 'src/RK84Lighting.App/RK84Lighting.App.csproj'
+              $csprojVersion = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+              $tag = "v$csprojVersion"
+            } else {
+              $normalized = $inputTag.TrimStart('v', 'V')
+              $tag = "v$normalized"
+            }
+            $isDraft = $env:INPUT_DRAFT -eq 'true'
+            $isPrerelease = $env:INPUT_PRERELEASE -eq 'true'
+          }
+
+          $version = $tag.TrimStart('v', 'V')
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "Invalid semantic version '$version' derived from tag '$tag'. Expected format: vMAJOR.MINOR.PATCH (optional -prerelease)."
+          }
+          if ($version -match '-') {
+            $isPrerelease = $true
+          }
+
+          Write-Host "Release tag:        $tag"
+          Write-Host "Release version:    $version"
+          Write-Host "Draft:              $isDraft"
+          Write-Host "Pre-release:        $isPrerelease"
+
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "is_draft=$($isDraft.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "is_prerelease=$($isPrerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Setup .NET 11 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Ensure Inno Setup 6.6+
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          function Get-InnoSetupInfo {
+            $regPaths = @(
+              'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup*',
+              'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup*',
+              'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup*'
+            )
+            $entries = Get-ItemProperty -Path $regPaths -ErrorAction SilentlyContinue
+            $found = foreach ($entry in $entries) {
+              $verStr = $entry.DisplayVersion
+              $loc = $entry.InstallLocation
+              if ($verStr -and $loc -and (Test-Path (Join-Path $loc 'ISCC.exe'))) {
+                if ($verStr -match '^(\d+\.\d+(\.\d+)?)') {
+                  [PSCustomObject]@{
+                    Version  = [version]$Matches[1]
+                    Location = $loc.TrimEnd('\')
+                  }
+                }
+              }
+            }
+            return ($found | Sort-Object Version -Descending | Select-Object -First 1)
+          }
+
+          $minVersion = [version]'6.6.0'
+          $info = Get-InnoSetupInfo
+
+          if (-not $info -or $info.Version -lt $minVersion) {
+            Write-Host "Installing or upgrading Inno Setup (>= $minVersion) via Chocolatey..."
+            choco upgrade innosetup -y --no-progress
+            $info = Get-InnoSetupInfo
+          }
+
+          if (-not $info -or $info.Version -lt $minVersion) {
+            Write-Host "Fallback: installing Inno Setup via WinGet..."
+            winget install --id JRSoftware.InnoSetup --exact --scope machine --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
+            $info = Get-InnoSetupInfo
+          }
+
+          if (-not $info -or $info.Version -lt $minVersion) {
+            $found = if ($info) { $info.Version.ToString() } else { 'none' }
+            throw "Inno Setup >= $minVersion is required for WizardStyle=modern dynamic (found: $found)."
+          }
+
+          Write-Host "Using Inno Setup $($info.Version) at $($info.Location)"
+          $info.Location | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Build, test, and package release assets
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:RELEASE_VERSION
+
+          .\scripts\build-installer.ps1 -Version $version
+
+          $installerPath = Join-Path 'dist' "RK84Lighting-Setup-$version.exe"
+          if (-not (Test-Path $installerPath)) {
+            throw "Expected installer was not produced at '$installerPath'."
+          }
+
+          $portableZipPath = Join-Path 'dist' "RK84Lighting-$version-win-x64-portable.zip"
+          if (Test-Path $portableZipPath) {
+            Remove-Item $portableZipPath -Force
+          }
+          Compress-Archive -Path 'publish\win-x64\*' -DestinationPath $portableZipPath -CompressionLevel Optimal
+
+          $assets = @($installerPath, $portableZipPath)
+          $checksumLines = foreach ($file in $assets) {
+            $hash = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            $name = Split-Path -Leaf $file
+            "$hash  $name"
+          }
+          $checksumPath = Join-Path 'dist' 'SHA256SUMS.txt'
+          [System.IO.File]::WriteAllText($checksumPath, ($checksumLines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+
+          Write-Host '==> Release artifacts:'
+          Get-ChildItem 'dist' | Format-Table Name, @{Label = 'Size (MB)'; Expression = { [math]::Round($_.Length / 1MB, 2) } }
+          Write-Host '==> SHA256SUMS.txt:'
+          Get-Content $checksumPath
+
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:RELEASE_VERSION
+          $notesPath = Join-Path 'dist' 'release-notes.md'
+          $hasNotes = $false
+
+          if (Test-Path 'CHANGELOG.md') {
+            $lines = Get-Content -Path 'CHANGELOG.md'
+            $escapedVersion = [regex]::Escape($version)
+            $capturing = $false
+            $sectionLines = [System.Collections.Generic.List[string]]::new()
+
+            foreach ($line in $lines) {
+              if (-not $capturing) {
+                if ($line -match "^##\s+\[$escapedVersion\]") {
+                  $capturing = $true
+                }
+              } else {
+                if ($line -match '^##\s+') {
+                  break
+                }
+                $sectionLines.Add($line)
+              }
+            }
+
+            $body = ($sectionLines -join "`n").Trim()
+            if ($body) {
+              $hasNotes = $true
+              $checksums = (Get-Content -Path 'dist\SHA256SUMS.txt' -Raw).Trim()
+              $fullNotes = @(
+                $body
+                ''
+                '### Checksums (SHA-256)'
+                '```text'
+                $checksums
+                '```'
+              ) -join "`n"
+              [System.IO.File]::WriteAllText($notesPath, $fullNotes + "`n", [System.Text.UTF8Encoding]::new($false))
+            }
+          }
+
+          "has_notes=$($hasNotes.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          IS_DRAFT: ${{ steps.meta.outputs.is_draft }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          HAS_NOTES: ${{ steps.notes.outputs.has_notes }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          $version = $env:RELEASE_VERSION
+          $title = "RK84 Lighting $tag"
+          $assets = @(
+            "dist/RK84Lighting-Setup-$version.exe",
+            "dist/RK84Lighting-$version-win-x64-portable.zip",
+            "dist/SHA256SUMS.txt"
+          )
+
+          $prevPref = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          & gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevPref
+
+          if ($releaseExists) {
+            Write-Host "Release $tag already exists; updating assets and metadata..."
+            & gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Failed to upload assets to release $tag." }
+
+            $editArgs = @('release', 'edit', $tag, '--repo', $env:GITHUB_REPOSITORY, '--title', $title)
+            if ($env:HAS_NOTES -eq 'true') {
+              $editArgs += @('--notes-file', 'dist/release-notes.md')
+            }
+            if ($env:IS_PRERELEASE -eq 'true') {
+              $editArgs += '--prerelease'
+            }
+            & gh @editArgs
+            if ($LASTEXITCODE -ne 0) { throw "Failed to update release $tag." }
+          } else {
+            Write-Host "Creating GitHub Release $tag..."
+            $createArgs = @('release', 'create', $tag) + $assets + @(
+              '--repo', $env:GITHUB_REPOSITORY,
+              '--target', $env:GITHUB_SHA,
+              '--title', $title
+            )
+            if ($env:HAS_NOTES -eq 'true') {
+              $createArgs += @('--notes-file', 'dist/release-notes.md')
+            } else {
+              $createArgs += '--generate-notes'
+            }
+            if ($env:IS_DRAFT -eq 'true') {
+              $createArgs += '--draft'
+            }
+            if ($env:IS_PRERELEASE -eq 'true') {
+              $createArgs += '--prerelease'
+            }
+            & gh @createArgs
+            if ($LASTEXITCODE -ne 0) { throw "Failed to create release $tag." }
+          }

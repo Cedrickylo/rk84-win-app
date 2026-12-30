@@ -1,10 +1,22 @@
 param(
-    [switch]$SelfContained
+    [switch]$SelfContained,
+    [string]$Version
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$env:PATH = "C:\Program Files\dotnet;" + $env:PATH
+if (-not (Get-Command dotnet -ErrorAction SilentlyContinue) -and (Test-Path "C:\Program Files\dotnet\dotnet.exe")) {
+    $env:PATH = "C:\Program Files\dotnet;" + $env:PATH
+}
+
+$csprojPath = Join-Path $root "src\RK84Lighting.App\RK84Lighting.App.csproj"
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    [xml]$csproj = Get-Content $csprojPath
+    $Version = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+}
+$Version = $Version.Trim().TrimStart('v', 'V')
+
+Write-Host "==> Building RK84 Lighting v$Version..." -ForegroundColor Cyan
 
 Write-Host "==> Running unit tests..." -ForegroundColor Cyan
 dotnet test "$root\RK84Lighting.sln" -c Release --nologo
@@ -16,10 +28,11 @@ if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
 Write-Host "==> Publishing compact RK84Lighting (win-x64)..." -ForegroundColor Cyan
 $sc = if ($SelfContained) { "true" } else { "false" }
 $publishArgs = @(
-    "publish", "$root\src\RK84Lighting.App\RK84Lighting.App.csproj",
+    "publish", $csprojPath,
     "-c", "Release",
     "-r", "win-x64",
     "--self-contained", $sc,
+    "-p:Version=$Version",
     "-p:PublishSingleFile=true",
     "-p:PublishReadyToRun=true",
     "-p:SatelliteResourceLanguages=en",
@@ -34,19 +47,26 @@ if ($SelfContained) {
 & dotnet @publishArgs
 if ($LASTEXITCODE -ne 0) { throw "Publish failed." }
 
-$isccCandidates = @(
-    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-    "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
-    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
-)
-$iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+$iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
 if (-not $iscc) {
-    throw "Inno Setup 6 (ISCC.exe) not found. Install via: winget install JRSoftware.InnoSetup"
+    $isccCandidates = @(
+        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+        "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+        "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
+        "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe"
+    )
+    $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+if (-not $iscc) {
+    throw "Inno Setup 6.6+ (ISCC.exe) not found. Install via: winget install JRSoftware.InnoSetup"
 }
 
 Write-Host "==> Building compact Windows 11 dark-mode installer..." -ForegroundColor Cyan
+$isccArgs = @("/DMyAppVersion=$Version", "$root\installer\RK84Lighting.iss")
 for ($attempt = 1; $attempt -le 2; $attempt++) {
-    & $iscc "$root\installer\RK84Lighting.iss"
+    & $iscc @isccArgs
     if ($LASTEXITCODE -eq 0) { break }
     if ($attempt -lt 2) { Start-Sleep -Milliseconds 700 }
 }

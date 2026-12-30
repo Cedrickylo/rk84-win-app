@@ -2,7 +2,9 @@
 ; Built with Inno Setup 6.6+ (WizardStyle=modern dynamic)
 
 #define MyAppName "RK84 Lighting"
-#define MyAppVersion "1.2.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.2.0"
+#endif
 #define MyAppPublisher "RK84 Lighting"
 #define MyAppExeName "RK84Lighting.exe"
 #define PublishDir "..\publish\win-x64"

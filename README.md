@@ -110,9 +110,17 @@ dotnet test RK84Lighting.sln -c Release
 # Compact single-file installer (~4 MB installer, ~6.8 MB installed; auto-fetches .NET 11 Desktop Runtime if missing)
 .\scripts\build-installer.ps1
 
+# Optional: override version explicitly (defaults to <Version> in RK84Lighting.App.csproj)
+.\scripts\build-installer.ps1 -Version 1.2.0
+
 # Optional: offline self-contained installer (bundles the .NET 11 runtime inside the installer)
 .\scripts\build-installer.ps1 -SelfContained
 ```
+
+### Automated GitHub Releases
+GitHub Releases are automated via [`.github/workflows/release.yml`](.github/workflows/release.yml):
+- **Automatic on tag push:** Pushing a semantic version tag (e.g. `v1.2.0` or `v1.3.0-rc.1`) — directly to GitHub or mirrored via Bitbucket Pipelines — runs unit tests, compiles the Windows 11 installer (`RK84Lighting-Setup-<version>.exe`), packages a portable `.zip`, generates `SHA256SUMS.txt`, extracts release notes from `CHANGELOG.md`, and publishes the GitHub Release.
+- **Manual dispatch:** You can also trigger the **Release** workflow manually from the GitHub Actions tab with an optional tag, draft, or pre-release flag.
 
 ---
 

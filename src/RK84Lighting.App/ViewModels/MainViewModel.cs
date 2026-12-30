@@ -219,15 +219,56 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _startWithWindows;
     [ObservableProperty] private bool _startMinimizedToTray;
     [ObservableProperty] private bool _minimizeToTrayOnClose = true;
-    [ObservableProperty] private bool _enableMicaBackdrop = true;
+    [ObservableProperty] private int _backdropIndex; // 0=Mica, 1=MicaAlt, 2=Acrylic, 3=None
     [ObservableProperty] private bool _isWindowsTransparencyEnabled = true;
+    [ObservableProperty] private bool _isEnergySaverActive;
     [ObservableProperty] private int _themeIndex; // 0=System, 1=Dark, 2=Light
 
-    public string MicaStatusSubtitle => !IsWindowsTransparencyEnabled
-        ? "Automatically turned off because Windows transparency effects are disabled"
-        : EnableMicaBackdrop
-            ? "Uses Windows 11 hardware DWM Mica backdrop (turns off automatically if Windows transparency is off)"
-            : "Off — using a solid Windows 11 surface for minimal GPU usage";
+    public AppBackdropPreference CurrentBackdropPreference => BackdropIndex switch
+    {
+        1 => AppBackdropPreference.MicaAlt,
+        2 => AppBackdropPreference.Acrylic,
+        3 => AppBackdropPreference.None,
+        _ => AppBackdropPreference.Mica
+    };
+
+    public bool CanUseTransparentBackdrop => IsWindowsTransparencyEnabled && !IsEnergySaverActive;
+
+    private string CurrentBackdropDisplayName => CurrentBackdropPreference switch
+    {
+        AppBackdropPreference.Mica => "Mica",
+        AppBackdropPreference.MicaAlt => "Mica Alt",
+        AppBackdropPreference.Acrylic => "Acrylic",
+        _ => "Solid (None)"
+    };
+
+    public string BackdropStatusSubtitle => CurrentBackdropPreference == AppBackdropPreference.None
+        ? "Solid surface — no transparency or blur for minimal GPU usage"
+        : IsEnergySaverActive
+            ? $"Windows Energy Saver is active — showing Solid until Energy Saver turns off ({CurrentBackdropDisplayName} saved)"
+            : !IsWindowsTransparencyEnabled
+                ? $"Windows transparency effects are disabled — showing Solid ({CurrentBackdropDisplayName} saved)"
+                : CurrentBackdropPreference switch
+                {
+                    AppBackdropPreference.Mica => "Windows 11 Mica — subtle wallpaper tinting with minimal GPU overhead",
+                    AppBackdropPreference.MicaAlt => "Windows 11 Mica Alt — deeper desktop wallpaper tinting",
+                    AppBackdropPreference.Acrylic => "Windows 11 Acrylic — translucent frosted blur over windows behind the app",
+                    _ => "Solid surface — no transparency or blur for minimal GPU usage"
+                };
+
+    public void SetEnergySaverState(bool isActive)
+    {
+        if (IsEnergySaverActive == isActive) return;
+        IsEnergySaverActive = isActive;
+        OnPropertyChanged(nameof(CanUseTransparentBackdrop));
+        OnPropertyChanged(nameof(BackdropStatusSubtitle));
+    }
+
+    partial void OnIsWindowsTransparencyEnabledChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanUseTransparentBackdrop));
+        OnPropertyChanged(nameof(BackdropStatusSubtitle));
+    }
 
     public string CurrentThemePreference => ThemeIndex switch { 1 => "Dark", 2 => "Light", _ => "System" };
 
@@ -350,7 +391,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             IsWindowsTransparencyEnabled = snap.IsWindowsTransparencyEnabled;
             if (prevTransparency != IsWindowsTransparencyEnabled)
-                OnPropertyChanged(nameof(MicaStatusSubtitle));
+            {
+                OnPropertyChanged(nameof(CanUseTransparentBackdrop));
+                OnPropertyChanged(nameof(BackdropStatusSubtitle));
+            }
 
             // Update detected devices only if changed
             DetectedDevices.Clear();
@@ -458,7 +502,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         StartMinimizedToTray = doc.Preferences.StartMinimizedToTray;
         MinimizeToTrayOnClose = doc.Preferences.MinimizeToTrayOnClose;
-        EnableMicaBackdrop = doc.Preferences.EnableMicaBackdrop;
+        BackdropIndex = doc.Preferences.GetEffectiveBackdropPreference() switch
+        {
+            AppBackdropPreference.MicaAlt => 1,
+            AppBackdropPreference.Acrylic => 2,
+            AppBackdropPreference.None => 3,
+            _ => 0
+        };
         IsWindowsTransparencyEnabled = WindowsSnapshot.TransparencyEnabled;
         ThemeIndex = doc.Preferences.Theme switch { "Dark" => 1, "Light" => 2, _ => 0 };
 
@@ -1148,9 +1198,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     partial void OnMinimizeToTrayOnCloseChanged(bool value) { if (!_isInitializing && !_suppressSend) PushConfigUpdate(); }
 
-    partial void OnEnableMicaBackdropChanged(bool value)
+    partial void OnBackdropIndexChanged(int value)
     {
-        OnPropertyChanged(nameof(MicaStatusSubtitle));
+        OnPropertyChanged(nameof(CurrentBackdropPreference));
+        OnPropertyChanged(nameof(BackdropStatusSubtitle));
         if (_isInitializing || _suppressSend) return;
         ThemeChangeRequested?.Invoke(CurrentThemePreference);
         PushConfigUpdate();
@@ -1244,7 +1295,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _document.Preferences.StartWithWindows = StartWithWindows;
         _document.Preferences.StartMinimizedToTray = StartMinimizedToTray;
         _document.Preferences.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
-        _document.Preferences.EnableMicaBackdrop = EnableMicaBackdrop;
+        _document.Preferences.SetBackdropPreference(CurrentBackdropPreference);
         _document.Preferences.Theme = CurrentThemePreference;
         _document.Profiles = Profiles.ToList();
 

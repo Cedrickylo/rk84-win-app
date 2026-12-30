@@ -70,13 +70,39 @@ public sealed class KeyBlockerOptions
     public List<int> BlockedVirtualKeys { get; set; } = new(KeyBlockerService.DefaultBlockedVirtualKeys);
 }
 
+public enum AppBackdropPreference
+{
+    Mica,
+    MicaAlt,
+    Acrylic,
+    None
+}
+
 public sealed class AppPreferences
 {
     public bool StartWithWindows { get; set; } = false;
     public bool StartMinimizedToTray { get; set; } = false;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool EnableMicaBackdrop { get; set; } = true;
+    public string? BackdropType { get; set; } // Mica | MicaAlt | Acrylic | None (null migrates from EnableMicaBackdrop)
     public string Theme { get; set; } = "System"; // System | Dark | Light
+
+    public AppBackdropPreference GetEffectiveBackdropPreference()
+    {
+        if (!string.IsNullOrWhiteSpace(BackdropType) &&
+            Enum.TryParse<AppBackdropPreference>(BackdropType, ignoreCase: true, out var parsed))
+        {
+            return parsed;
+        }
+
+        return EnableMicaBackdrop ? AppBackdropPreference.Mica : AppBackdropPreference.None;
+    }
+
+    public void SetBackdropPreference(AppBackdropPreference pref)
+    {
+        BackdropType = pref.ToString();
+        EnableMicaBackdrop = pref != AppBackdropPreference.None;
+    }
 }
 
 public sealed class SavedLightingProfile
@@ -149,6 +175,8 @@ public sealed class AppStateStore
                     if (doc.KeyBlocker.BlockedVirtualKeys is null || doc.KeyBlocker.BlockedVirtualKeys.Count == 0)
                         doc.KeyBlocker.BlockedVirtualKeys = new List<int>(KeyBlockerService.DefaultBlockedVirtualKeys);
                     doc.Preferences ??= new AppPreferences();
+                    if (string.IsNullOrWhiteSpace(doc.Preferences.BackdropType))
+                        doc.Preferences.SetBackdropPreference(doc.Preferences.GetEffectiveBackdropPreference());
                     doc.Profiles ??= CreateDefaultProfiles();
                     if (doc.Profiles.Count == 0)
                         doc.Profiles = CreateDefaultProfiles();

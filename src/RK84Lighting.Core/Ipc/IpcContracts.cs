@@ -57,6 +57,7 @@ public sealed class EngineSnapshot
     public string ActiveAutomationBanner { get; set; } = string.Empty;
     public DynamicLightingSnapshot? WindowsSnapshot { get; set; }
     public bool IsWindowsTransparencyEnabled { get; set; } = true;
+    public bool IsEnergySaverActive { get; set; }
     public bool IsCapsLockActive { get; set; }
     public bool IsScrollLockActive { get; set; }
     public bool HasUnsavedPerKeyChanges { get; set; }

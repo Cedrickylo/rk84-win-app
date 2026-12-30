@@ -291,6 +291,7 @@ public class Rk84ProtocolTests
             IsConnected = true,
             ConnectionTitle = "RK84N RGB",
             LastSendStatus = "Applied Breathing (1 pkt)",
+            IsEnergySaverActive = true,
             IsCapsLockActive = true,
             LiveDeckColors = new Dictionary<int, RgbColor> { [2] = new RgbColor(255, 185, 0) }
         };
@@ -300,8 +301,53 @@ public class Rk84ProtocolTests
         Assert.NotNull(snapBack);
         Assert.Equal(4242, snapBack!.ServiceProcessId);
         Assert.True(snapBack.IsConnected);
+        Assert.True(snapBack.IsEnergySaverActive);
         Assert.True(snapBack.IsCapsLockActive);
         Assert.Equal(new RgbColor(255, 185, 0), snapBack.LiveDeckColors[2]);
+    }
+
+    [Fact]
+    public void EnergySaverMonitor_Evaluates24H2ThreeStateAndLegacySignals()
+    {
+        // All off
+        Assert.False(EnergySaverMonitor.EvaluateIsActive(energySaverStatus: 0, powerSavingStatus: 0, legacySystemStatusFlag: false));
+
+        // Windows 11 24H2+ ENERGY_SAVER_STANDARD (1) and ENERGY_SAVER_HIGH_SAVINGS (2)
+        // even when legacy APIs still report 0 / false
+        Assert.True(EnergySaverMonitor.EvaluateIsActive(energySaverStatus: 1, powerSavingStatus: 0, legacySystemStatusFlag: false));
+        Assert.True(EnergySaverMonitor.EvaluateIsActive(energySaverStatus: 2, powerSavingStatus: 0, legacySystemStatusFlag: false));
+
+        // Windows 10 / 11 <=23H2 GUID_POWER_SAVING_STATUS fallback
+        Assert.True(EnergySaverMonitor.EvaluateIsActive(energySaverStatus: 0, powerSavingStatus: 1, legacySystemStatusFlag: false));
+
+        // Legacy GetSystemPowerStatus().SystemStatusFlag fallback
+        Assert.True(EnergySaverMonitor.EvaluateIsActive(energySaverStatus: 0, powerSavingStatus: 0, legacySystemStatusFlag: true));
+    }
+
+    [Fact]
+    public void EnergySaverMonitor_RegistersAndDisposesCleanly()
+    {
+        using var monitor = new EnergySaverMonitor();
+        monitor.Start(initialWaitMs: 150);
+        _output.WriteLine($"Live Energy Saver active: {monitor.IsEnergySaverActive}");
+    }
+
+    [Fact]
+    public void AppPreferences_MigratesLegacyMicaFlagAndRoundTripsBackdropTypes()
+    {
+        var legacyOn = new AppPreferences { EnableMicaBackdrop = true, BackdropType = null };
+        Assert.Equal(AppBackdropPreference.Mica, legacyOn.GetEffectiveBackdropPreference());
+
+        var legacyOff = new AppPreferences { EnableMicaBackdrop = false, BackdropType = null };
+        Assert.Equal(AppBackdropPreference.None, legacyOff.GetEffectiveBackdropPreference());
+
+        var prefs = new AppPreferences();
+        foreach (var mode in new[] { AppBackdropPreference.Mica, AppBackdropPreference.MicaAlt, AppBackdropPreference.Acrylic, AppBackdropPreference.None })
+        {
+            prefs.SetBackdropPreference(mode);
+            Assert.Equal(mode, prefs.GetEffectiveBackdropPreference());
+            Assert.Equal(mode != AppBackdropPreference.None, prefs.EnableMicaBackdrop);
+        }
     }
 
     [Fact]

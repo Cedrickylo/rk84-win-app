@@ -26,11 +26,16 @@
         <ui:CardControl Margin="0,0,0,16" Icon="{ui:SymbolIcon Blur20}">
             <ui:CardControl.Header>
                 <StackPanel Margin="0,0,16,0">
-                    <TextBlock Text="Mica transparency effect" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
-                    <TextBlock Text="{Binding MicaStatusSubtitle}" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    <TextBlock Text="Window backdrop" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding BackdropStatusSubtitle}" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
                 </StackPanel>
             </ui:CardControl.Header>
-            <ui:ToggleSwitch IsChecked="{Binding EnableMicaBackdrop}" IsEnabled="{Binding IsWindowsTransparencyEnabled}" />
+            <ComboBox Width="170" SelectedIndex="{Binding BackdropIndex}">
+                <ComboBoxItem Content="Mica" />
+                <ComboBoxItem Content="Mica Alt" />
+                <ComboBoxItem Content="Acrylic" />
+                <ComboBoxItem Content="Solid (None)" />
+            </ComboBox>
         </ui:CardControl>
 
         <!-- Behavior -->

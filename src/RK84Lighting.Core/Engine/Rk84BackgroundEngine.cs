@@ -21,6 +21,7 @@ public sealed class Rk84BackgroundEngine : IDisposable
     private readonly Rk84HidService _hidService = new();
     private readonly AppStateStore _store;
     private readonly WindowsSyncWatcher _windowsWatcher = new();
+    private readonly EnergySaverMonitor _energySaverMonitor = new();
     private readonly KeyBlockerService _keyBlocker = new();
 
     private readonly Timer _transientHeartbeatTimer;
@@ -54,8 +55,9 @@ public sealed class Rk84BackgroundEngine : IDisposable
     private bool _hasUiClient;
     private bool _dirtyDiskSave;
     private bool _hasUnsavedPerKeyChanges;
-    private bool _lockTimerRunning;
-    private bool _automationTimerRunning;
+    private bool _isEnergySaverActive;
+    private int _lockTimerIntervalMs;
+    private int _automationTimerIntervalMs;
     private bool _disposed;
 
     public string ConnectionTitle { get; private set; } = "RK84N RGB";
@@ -104,12 +106,16 @@ public sealed class Rk84BackgroundEngine : IDisposable
         _windowsWatcher.LightingOrAccentChanged += (_, snap) => PostSafe(() => HandleWindowsSnapshotChanged(snap));
         _windowsWatcher.SessionLockedChanged += (_, locked) => PostSafe(() => HandleSessionLock(locked));
         _windowsWatcher.SystemSuspendedChanged += (_, sleeping) => PostSafe(() => HandleSystemSleep(sleeping));
+        _energySaverMonitor.EnergySaverChanged += active => PostSafe(() => HandleEnergySaverChanged(active));
     }
 
     public void Start()
     {
         _lastCapsState = LockKeyMonitor.IsCapsLockOn();
         _lastScrollState = LockKeyMonitor.IsScrollLockOn();
+
+        _energySaverMonitor.Start(initialWaitMs: 150);
+        _isEnergySaverActive = _energySaverMonitor.IsEnergySaverActive;
 
         RefreshDevices(autoApplyOnFind: true);
         _windowsWatcher.Start();
@@ -154,6 +160,7 @@ public sealed class Rk84BackgroundEngine : IDisposable
             ActiveAutomationBanner = ActiveAutomationBanner,
             WindowsSnapshot = _windowsSnapshot,
             IsWindowsTransparencyEnabled = _windowsSnapshot.TransparencyEnabled,
+            IsEnergySaverActive = _isEnergySaverActive,
             IsCapsLockActive = _lastCapsState,
             IsScrollLockActive = _lastScrollState,
             HasUnsavedPerKeyChanges = _hasUnsavedPerKeyChanges,
@@ -1023,59 +1030,91 @@ public sealed class Rk84BackgroundEngine : IDisposable
         Log($"{reason} -> brightness {dimState.Brightness * 20}%");
     }
 
+    private void HandleEnergySaverChanged(bool active)
+    {
+        if (_isEnergySaverActive == active)
+            return;
+
+        _isEnergySaverActive = active;
+        Log(active ? "Windows Energy Saver ON — entering low-power mode" : "Windows Energy Saver OFF — restoring normal power mode");
+        UpdateTimerStates();
+        UpdatePowerState(trimWorkingSet: active);
+        if (_hasUiClient)
+            PushSnapshot();
+    }
+
     // --- Timers, Power & Coalesced Disk Persistence ---
 
     private void UpdateTimerStates()
     {
         var needLockTimer = _hasUiClient ||
                             (IsConnected && (_document.LockIndicators.EnableCapsLockIndicator || _document.LockIndicators.EnableScrollLockIndicator));
-        if (needLockTimer && !_lockTimerRunning)
+        var desiredLockInterval = needLockTimer ? (_isEnergySaverActive ? 400 : 120) : 0;
+        if (desiredLockInterval != _lockTimerIntervalMs)
         {
-            _lockTimerRunning = true;
-            _lockKeyTimer.Change(120, 120);
-        }
-        else if (!needLockTimer && _lockTimerRunning)
-        {
-            _lockTimerRunning = false;
-            _lockKeyTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            _lockTimerIntervalMs = desiredLockInterval;
+            if (desiredLockInterval > 0)
+                _lockKeyTimer.Change(desiredLockInterval, desiredLockInterval);
+            else
+                _lockKeyTimer.Change(Timeout.Infinite, Timeout.Infinite);
         }
 
         var needAutomationTimer = IsConnected &&
                                   (_document.IdleDim.Enabled || _document.NightSchedule.Enabled || _document.AppRules.Count > 0);
-        if (needAutomationTimer && !_automationTimerRunning)
+        var desiredAutoInterval = needAutomationTimer ? (_isEnergySaverActive ? 2500 : 800) : 0;
+        if (desiredAutoInterval != _automationTimerIntervalMs)
         {
-            _automationTimerRunning = true;
-            _automationTimer.Change(800, 800);
-        }
-        else if (!needAutomationTimer && _automationTimerRunning)
-        {
-            _automationTimerRunning = false;
-            _automationTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            _automationTimerIntervalMs = desiredAutoInterval;
+            if (desiredAutoInterval > 0)
+                _automationTimer.Change(desiredAutoInterval, desiredAutoInterval);
+            else
+                _automationTimer.Change(Timeout.Infinite, Timeout.Infinite);
         }
     }
 
     private void UpdatePowerState(bool trimWorkingSet)
     {
-        if (!IsConnected)
+        if (_isEnergySaverActive)
+        {
+            // Windows Energy Saver: EcoQoS (execution speed + ignore timer resolution) + Idle priority
+            ProcessPowerHelper.SetEcoStandby(
+                enableEcoMode: true,
+                trimWorkingSet: trimWorkingSet,
+                idlePriority: true,
+                ignoreTimerResolution: true);
+        }
+        else if (!IsConnected)
         {
             // Deep standby: EcoQoS Efficiency Mode + Idle priority class
-            ProcessPowerHelper.SetEcoStandby(enableEcoMode: true, trimWorkingSet: trimWorkingSet, idlePriority: true);
+            ProcessPowerHelper.SetEcoStandby(
+                enableEcoMode: true,
+                trimWorkingSet: trimWorkingSet,
+                idlePriority: true,
+                ignoreTimerResolution: true);
         }
         else if (!_hasUiClient)
         {
             // Headless background operation: EcoQoS E-core scheduling with Normal priority for crisp hotkey/key-blocker response
-            ProcessPowerHelper.SetEcoStandby(enableEcoMode: true, trimWorkingSet: trimWorkingSet, idlePriority: false);
+            ProcessPowerHelper.SetEcoStandby(
+                enableEcoMode: true,
+                trimWorkingSet: trimWorkingSet,
+                idlePriority: false,
+                ignoreTimerResolution: false);
         }
         else
         {
             // Active UI interaction: full responsiveness
-            ProcessPowerHelper.SetEcoStandby(enableEcoMode: false, trimWorkingSet: false, idlePriority: false);
+            ProcessPowerHelper.SetEcoStandby(
+                enableEcoMode: false,
+                trimWorkingSet: false,
+                idlePriority: false,
+                ignoreTimerResolution: true);
         }
     }
 
     private void TrimIfBackgroundIdle()
     {
-        if (_disposed || _hasUiClient) return;
+        if (_disposed || (_hasUiClient && !_isEnergySaverActive)) return;
         UpdatePowerState(trimWorkingSet: true);
     }
 
@@ -1089,7 +1128,7 @@ public sealed class Rk84BackgroundEngine : IDisposable
         }
         else
         {
-            _diskSaveDebounceTimer.Change(400, Timeout.Infinite);
+            _diskSaveDebounceTimer.Change(_isEnergySaverActive ? 1500 : 400, Timeout.Infinite);
         }
     }
 
@@ -1179,6 +1218,7 @@ public sealed class Rk84BackgroundEngine : IDisposable
 
         FlushDiskSave();
         _keyBlocker.Dispose();
+        _energySaverMonitor.Dispose();
         _windowsWatcher.Dispose();
     }
 }

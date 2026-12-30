@@ -6,7 +6,9 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using RK84Lighting.App.Services;
 using RK84Lighting.App.ViewModels;
+using RK84Lighting.Core.Automation;
 using RK84Lighting.Core.Ipc;
+using RK84Lighting.Core.Storage;
 using RK84Lighting.Core.WindowsSync;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
@@ -26,6 +28,7 @@ public partial class App : Application
     }
 
     private readonly IpcPipeClient? _prewarmedIpc;
+    private readonly EnergySaverMonitor _energySaverMonitor = new();
     private Mutex? _uiMutex;
     private EventWaitHandle? _activateSignal;
     private EventWaitHandle? _shutdownSignal;
@@ -33,6 +36,7 @@ public partial class App : Application
     private MainViewModel? _viewModel;
     private MainWindow? _mainWindow;
     private bool _isShuttingDown;
+    private static bool _isEnergySaverActive;
 
     public App(IpcPipeClient? prewarmedIpc = null)
     {
@@ -106,11 +110,19 @@ public partial class App : Application
 
         try
         {
+            // Start Windows 11 24H2+ Energy Saver monitoring BEFORE creating MainWindow so startup snaps immediately
+            _energySaverMonitor.Start(initialWaitMs: 150);
+            _isEnergySaverActive = _energySaverMonitor.IsEnergySaverActive;
+            _energySaverMonitor.EnergySaverChanged += active =>
+                Dispatcher.BeginInvoke(() => HandleEnergySaverChanged(active));
+
             _viewModel = new MainViewModel(_prewarmedIpc);
+            _viewModel.SetEnergySaverState(_isEnergySaverActive);
             _viewModel.ThemeChangeRequested += ApplyThemeAndBackdrop;
             ApplyThemeAndBackdrop(_viewModel.CurrentThemePreference);
 
             var win = new MainWindow(_viewModel);
+            win.SetEnergySaverActive(_isEnergySaverActive);
             win.Closed += (_, _) =>
             {
                 if (_isShuttingDown) return;
@@ -124,6 +136,7 @@ public partial class App : Application
 
             _mainWindow = win;
             SyncMainWindowBackdrop();
+            ApplyUiPowerMode(_isEnergySaverActive, trimWorkingSet: false);
             win.Show();
             win.Activate();
         }
@@ -152,7 +165,26 @@ public partial class App : Application
         }, ct);
     }
 
-    private (bool IsDark, bool UseMica) ResolveThemeAndBackdrop(string preference)
+    private void HandleEnergySaverChanged(bool active)
+    {
+        if (_isShuttingDown) return;
+        _isEnergySaverActive = active;
+        _viewModel?.SetEnergySaverState(active);
+        _mainWindow?.SetEnergySaverActive(active);
+        ApplyThemeAndBackdrop(_viewModel?.CurrentThemePreference ?? "System");
+        ApplyUiPowerMode(active, trimWorkingSet: active);
+    }
+
+    private static void ApplyUiPowerMode(bool isEnergySaverActive, bool trimWorkingSet)
+    {
+        ProcessPowerHelper.SetEcoStandby(
+            enableEcoMode: isEnergySaverActive,
+            trimWorkingSet: trimWorkingSet,
+            idlePriority: isEnergySaverActive,
+            ignoreTimerResolution: true);
+    }
+
+    private (bool IsDark, AppBackdropPreference Backdrop) ResolveThemeAndBackdrop(string preference)
     {
         var isLight = preference switch
         {
@@ -161,11 +193,12 @@ public partial class App : Application
             _ => DynamicLightingMapper.ReadAppsUseLightTheme()
         };
 
-        var userWantsMica = _viewModel?.EnableMicaBackdrop ?? true;
+        var userBackdrop = _viewModel?.CurrentBackdropPreference ?? AppBackdropPreference.Mica;
         var winTransparency = DynamicLightingMapper.ReadTransparencyEnabled();
-        var useMica = userWantsMica && winTransparency;
+        var allowTransparency = winTransparency && !_isEnergySaverActive && !SystemParameters.HighContrast;
+        var effectiveBackdrop = allowTransparency ? userBackdrop : AppBackdropPreference.None;
 
-        return (!isLight, useMica);
+        return (!isLight, effectiveBackdrop);
     }
 
     private bool _lastAppliedIsDark = true; // Matches App.xaml initial <ui:ThemesDictionary Theme="Dark" />
@@ -173,33 +206,32 @@ public partial class App : Application
 
     private void ApplyThemeAndBackdrop(string preference)
     {
-        var (isDark, useMica) = ResolveThemeAndBackdrop(preference);
+        var (isDark, backdrop) = ResolveThemeAndBackdrop(preference);
         var target = isDark ? ApplicationTheme.Dark : ApplicationTheme.Light;
-        var backdrop = useMica ? WindowBackdropType.Mica : WindowBackdropType.None;
 
         if (!_themeInitialized)
         {
             _themeInitialized = true;
             _lastAppliedIsDark = isDark;
             if (!isDark)
-                ApplicationThemeManager.Apply(target, backdrop, updateAccent: true);
+                ApplicationThemeManager.Apply(target, WindowBackdropType.None, updateAccent: true);
             else
                 ApplicationAccentColorManager.ApplySystemAccent();
         }
         else if (_lastAppliedIsDark != isDark)
         {
             _lastAppliedIsDark = isDark;
-            ApplicationThemeManager.Apply(target, backdrop, updateAccent: true);
+            ApplicationThemeManager.Apply(target, WindowBackdropType.None, updateAccent: true);
         }
 
-        _mainWindow?.ApplyNativeAppearance(isDark, useMica);
+        _mainWindow?.ApplyNativeAppearance(isDark, backdrop);
     }
 
     private void SyncMainWindowBackdrop()
     {
         if (_mainWindow is null) return;
-        var (isDark, useMica) = ResolveThemeAndBackdrop(_viewModel?.CurrentThemePreference ?? "System");
-        _mainWindow.ApplyNativeAppearance(isDark, useMica);
+        var (isDark, backdrop) = ResolveThemeAndBackdrop(_viewModel?.CurrentThemePreference ?? "System");
+        _mainWindow.ApplyNativeAppearance(isDark, backdrop);
     }
 
     private void ShutdownUiProcess()
@@ -208,6 +240,7 @@ public partial class App : Application
         _isShuttingDown = true;
 
         try { _signalCts?.Cancel(); } catch { }
+        try { _energySaverMonitor.Dispose(); } catch { }
         try { CooperativeTouchMouseService.Shutdown(); } catch { }
         try { _mainWindow?.Close(); } catch { }
         _mainWindow = null;
@@ -319,18 +352,25 @@ public partial class App : Application
             decorator.AnimationDelay = TimeSpan.Zero;
 
         var border = FindDescendantByName<System.Windows.Controls.Border>(root, "DropDownBorder");
-        if (border is not null && border.Effect is System.Windows.Media.Effects.DropShadowEffect dse && dse.BlurRadius > 14)
+        if (border is not null)
         {
-            var lightShadow = new System.Windows.Media.Effects.DropShadowEffect
+            if (_isEnergySaverActive || SystemParameters.HighContrast)
             {
-                BlurRadius = 12,
-                ShadowDepth = 3,
-                Direction = 270,
-                Opacity = 0.28,
-                Color = Colors.Black
-            };
-            lightShadow.Freeze();
-            border.Effect = lightShadow;
+                border.Effect = null;
+            }
+            else if (border.Effect is System.Windows.Media.Effects.DropShadowEffect dse && dse.BlurRadius > 14)
+            {
+                var lightShadow = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    BlurRadius = 12,
+                    ShadowDepth = 3,
+                    Direction = 270,
+                    Opacity = 0.28,
+                    Color = Colors.Black
+                };
+                lightShadow.Freeze();
+                border.Effect = lightShadow;
+            }
         }
     }
 

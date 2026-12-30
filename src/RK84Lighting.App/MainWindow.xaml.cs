@@ -10,6 +10,7 @@ using RK84Lighting.App.Controls;
 using RK84Lighting.App.Services;
 using RK84Lighting.App.ViewModels;
 using RK84Lighting.App.Views;
+using RK84Lighting.Core.Storage;
 using Wpf.Ui.Controls;
 using MediaColor = System.Windows.Media.Color;
 
@@ -17,15 +18,31 @@ namespace RK84Lighting.App;
 
 public partial class MainWindow : FluentWindow
 {
+    private static readonly SolidColorBrush DarkFallbackBrush = CreateFrozenBrush(32, 32, 32);
+    private static readonly SolidColorBrush LightFallbackBrush = CreateFrozenBrush(243, 243, 243);
+
     private readonly MainViewModel _viewModel;
     private readonly Dictionary<string, UserControl> _pageCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherTimer _postOpenGcTimer;
+    private DispatcherTimer? _backdropRevealTimer;
+    private EventHandler? _backdropRevealHandler;
     private HwndSource? _hwndSource;
     private bool _switchingNav;
     private bool _pillInitialized;
     private string _currentSection = "Home";
     private bool _currentIsDark = true;
-    private bool _currentUseMica = true;
+    private bool _backdropInitialized;
+    private AppBackdropPreference _targetBackdrop = AppBackdropPreference.None;
+    private AppBackdropPreference _attachedBackdrop = AppBackdropPreference.None;
+    private long _backdropTransitionVersion;
+    private bool _isEnergySaverActive;
+
+    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(MediaColor.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
 
     public string CurrentSection => _currentSection;
 
@@ -57,8 +74,17 @@ public partial class MainWindow : FluentWindow
             _postOpenGcTimer.Start();
         };
         SizeChanged += (_, _) => PositionNavPill(GetSelectedNavItem(), animate: false);
+        SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
 
         SelectAndMountInitialSection(_currentSection);
+    }
+
+    private void OnSystemParametersChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SystemParameters.HighContrast))
+        {
+            Dispatcher.BeginInvoke(() => ApplyNativeAppearance(_currentIsDark, _targetBackdrop));
+        }
     }
 
     private void SelectAndMountInitialSection(string section)
@@ -105,19 +131,173 @@ public partial class MainWindow : FluentWindow
             NativeWindowHelper.ApplyTouchFeedbackSetting(hwnd, enabledInWindows);
     }
 
-    public void ApplyNativeAppearance(bool isDark, bool useMica)
+    public void SetEnergySaverActive(bool isEnergySaverActive)
+    {
+        _isEnergySaverActive = isEnergySaverActive;
+        if (isEnergySaverActive)
+            TrimInactivePageCache();
+    }
+
+    public void TrimInactivePageCache()
+    {
+        if (_pageCache.Count <= 1) return;
+
+        var keysToRemove = _pageCache.Keys
+            .Where(k => !string.Equals(k, _currentSection, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        foreach (var key in keysToRemove)
+            _pageCache.Remove(key);
+    }
+
+    public void ApplyNativeAppearance(bool isDark, AppBackdropPreference backdrop)
     {
         _currentIsDark = isDark;
-        _currentUseMica = useMica;
-        WindowBackdropType = useMica ? WindowBackdropType.Mica : WindowBackdropType.None;
-
-        Background = useMica
-            ? Brushes.Transparent
-            : new SolidColorBrush(isDark ? MediaColor.FromRgb(32, 32, 32) : MediaColor.FromRgb(243, 243, 243));
-
         var hwnd = new WindowInteropHelper(this).Handle;
+
+        // High Contrast mode: cancel any transition immediately, clear custom brushes, and detach backdrop
+        if (SystemParameters.HighContrast)
+        {
+            CancelPendingBackdropTransition();
+            _backdropInitialized = true;
+            _targetBackdrop = AppBackdropPreference.None;
+            BackdropFallbackLayer.Opacity = 0.0;
+            BackdropFallbackLayer.Background = null;
+            ClearValue(BackgroundProperty);
+            SetSystemBackdropAttached(AppBackdropPreference.None, hwnd);
+            if (hwnd != IntPtr.Zero)
+                NativeWindowHelper.ApplyNativeThemeAndCorners(hwnd, isDark);
+            return;
+        }
+
+        // Keep root Window Background transparent; BackdropFallbackLayer (Z-index 0) provides the solid surface
+        Background = Brushes.Transparent;
+        BackdropFallbackLayer.Background = isDark ? DarkFallbackBrush : LightFallbackBrush;
+
         if (hwnd != IntPtr.Zero)
-            NativeWindowHelper.ApplyNativeBackdropAndTransitions(hwnd, isDark, useMica);
+            NativeWindowHelper.ApplyNativeThemeAndCorners(hwnd, isDark);
+
+        var wantsTransparency = backdrop != AppBackdropPreference.None;
+
+        // Startup: snap immediately without animating or flashing DWM backdrop
+        if (!_backdropInitialized)
+        {
+            _backdropInitialized = true;
+            _targetBackdrop = backdrop;
+            _backdropTransitionVersion++;
+
+            BackdropFallbackLayer.BeginAnimation(OpacityProperty, null);
+            BackdropFallbackLayer.Opacity = wantsTransparency ? 0.0 : 1.0;
+            SetSystemBackdropAttached(backdrop, hwnd);
+            return;
+        }
+
+        // Deduplicate repeated OS events when target backdrop hasn't changed
+        if (_targetBackdrop == backdrop)
+            return;
+
+        var hadTransparency = _targetBackdrop != AppBackdropPreference.None;
+        _targetBackdrop = backdrop;
+
+        // Switching directly between two transparent materials (e.g. Mica <-> Mica Alt <-> Acrylic)
+        if (hadTransparency && wantsTransparency)
+        {
+            SetSystemBackdropAttached(backdrop, hwnd);
+            return;
+        }
+
+        var version = CancelPendingBackdropTransition();
+
+        if (!wantsTransparency)
+        {
+            // Transparent (Mica/Mica Alt/Acrylic) -> Solid:
+            // Keep DWM backdrop attached while smoothly fading BackdropFallbackLayer to opaque 1.0 (180ms CubicEase EaseOut),
+            // then detach DWM backdrop in Completed so DWM stops composing blur with zero visual pop.
+            var currentOpacity = BackdropFallbackLayer.Opacity;
+            var anim = new DoubleAnimation(currentOpacity, 1.0, TimeSpan.FromMilliseconds(180))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            anim.Completed += (_, _) =>
+            {
+                if (_backdropTransitionVersion != version) return;
+                BackdropFallbackLayer.BeginAnimation(OpacityProperty, null);
+                BackdropFallbackLayer.Opacity = 1.0;
+                var h = new WindowInteropHelper(this).Handle;
+                SetSystemBackdropAttached(AppBackdropPreference.None, h);
+            };
+            BackdropFallbackLayer.BeginAnimation(OpacityProperty, anim);
+        }
+        else
+        {
+            // Solid -> Transparent (Mica/Mica Alt/Acrylic):
+            // Re-attach DWM backdrop while BackdropFallbackLayer is still opaque (hiding DWM's initial frame),
+            // wait ~32ms so DWM composes the first frame, then crossfade BackdropFallbackLayer to 0.0 (200ms CubicEase EaseOut).
+            SetSystemBackdropAttached(backdrop, hwnd);
+
+            _backdropRevealTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(32) };
+            _backdropRevealTimer.Stop();
+
+            _backdropRevealHandler = (_, _) =>
+            {
+                _backdropRevealTimer.Stop();
+                if (_backdropRevealHandler is not null)
+                {
+                    _backdropRevealTimer.Tick -= _backdropRevealHandler;
+                    _backdropRevealHandler = null;
+                }
+                if (_backdropTransitionVersion != version) return;
+
+                var currentOpacity = BackdropFallbackLayer.Opacity;
+                var anim = new DoubleAnimation(currentOpacity, 0.0, TimeSpan.FromMilliseconds(200))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                };
+                anim.Completed += (_, _) =>
+                {
+                    if (_backdropTransitionVersion != version) return;
+                    BackdropFallbackLayer.BeginAnimation(OpacityProperty, null);
+                    BackdropFallbackLayer.Opacity = 0.0;
+                };
+                BackdropFallbackLayer.BeginAnimation(OpacityProperty, anim);
+            };
+            _backdropRevealTimer.Tick += _backdropRevealHandler;
+            _backdropRevealTimer.Start();
+        }
+    }
+
+    private long CancelPendingBackdropTransition()
+    {
+        var version = ++_backdropTransitionVersion;
+        if (_backdropRevealTimer is not null)
+        {
+            _backdropRevealTimer.Stop();
+            if (_backdropRevealHandler is not null)
+            {
+                _backdropRevealTimer.Tick -= _backdropRevealHandler;
+                _backdropRevealHandler = null;
+            }
+        }
+
+        // Capture current animated opacity before detaching animation clock so mid-flight reversals are seamless
+        var currentOpacity = BackdropFallbackLayer.Opacity;
+        BackdropFallbackLayer.BeginAnimation(OpacityProperty, null);
+        BackdropFallbackLayer.Opacity = currentOpacity;
+        return version;
+    }
+
+    private void SetSystemBackdropAttached(AppBackdropPreference backdrop, IntPtr hwnd)
+    {
+        _attachedBackdrop = backdrop;
+        WindowBackdropType = backdrop switch
+        {
+            AppBackdropPreference.Mica    => WindowBackdropType.Mica,
+            AppBackdropPreference.MicaAlt => WindowBackdropType.Tabbed,
+            AppBackdropPreference.Acrylic => WindowBackdropType.Acrylic,
+            _                             => WindowBackdropType.None
+        };
+        if (hwnd != IntPtr.Zero)
+            NativeWindowHelper.SetSystemBackdropType(hwnd, backdrop);
     }
 
     protected override void OnManipulationBoundaryFeedback(ManipulationBoundaryFeedbackEventArgs e)
@@ -131,7 +311,7 @@ public partial class MainWindow : FluentWindow
     {
         base.OnSourceInitialized(e);
         var hwnd = new WindowInteropHelper(this).Handle;
-        NativeWindowHelper.ApplyNativeBackdropAndTransitions(hwnd, _currentIsDark, _currentUseMica);
+        NativeWindowHelper.ApplyNativeBackdropAndTransitions(hwnd, _currentIsDark, _attachedBackdrop);
         NativeWindowHelper.ApplyTouchFeedbackSetting(hwnd, NativeWindowHelper.IsWindowsTouchIndicatorEnabled());
 
         _hwndSource = HwndSource.FromHwnd(hwnd);
@@ -172,6 +352,8 @@ public partial class MainWindow : FluentWindow
     protected override void OnClosed(EventArgs e)
     {
         _postOpenGcTimer.Stop();
+        _backdropRevealTimer?.Stop();
+        SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
         _viewModel.NavigateRequested -= NavigateToSection;
 
         if (_hwndSource is not null)
@@ -299,14 +481,20 @@ public partial class MainWindow : FluentWindow
 
         // Reuse already-created views while the window is open (zero XAML re-parsing, near-0% navigation CPU).
         // PerKeyView is not cached permanently if user leaves it so its 84 interactive controls don't linger unnecessarily.
+        // During Windows Energy Saver, keep only the active view cached to minimize RAM footprint.
         UserControl view;
         if (string.Equals(section, "PerKey", StringComparison.OrdinalIgnoreCase))
         {
             _viewModel.EnsurePerKeyEditorInitialized();
             view = new PerKeyView();
+            if (_isEnergySaverActive)
+                _pageCache.Clear();
         }
         else if (!_pageCache.TryGetValue(section, out view!))
         {
+            if (_isEnergySaverActive)
+                _pageCache.Clear();
+
             view = section switch
             {
                 "Lighting"    => new LightingView(),
@@ -317,6 +505,10 @@ public partial class MainWindow : FluentWindow
                 _             => new HomeView()
             };
             _pageCache[section] = view;
+        }
+        else if (_isEnergySaverActive && _pageCache.Count > 1)
+        {
+            TrimInactivePageCache();
         }
 
         PageHost.Content = view;

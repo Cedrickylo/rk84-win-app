@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
+using RK84Lighting.Core.Storage;
 
 namespace RK84Lighting.App.Services;
 
@@ -26,7 +27,9 @@ public static class NativeWindowHelper
     private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
 
     private const int DWMSBT_NONE = 1;
-    private const int DWMSBT_MAINWINDOW = 2; // Windows 11 hardware Mica
+    private const int DWMSBT_MAINWINDOW = 2;       // Windows 11 hardware Mica
+    private const int DWMSBT_TRANSIENTWINDOW = 3;  // Windows 11 hardware Acrylic
+    private const int DWMSBT_TABBEDWINDOW = 4;     // Windows 11 hardware Mica Alt (Tabbed)
     private const int DWMWCP_ROUND = 2;
 
     private const uint SPI_GETCONTACTVISUALIZATION = 0x2018;
@@ -130,9 +133,21 @@ public static class NativeWindowHelper
 
     /// <summary>
     /// Configures native Windows 11 rounded corners, dark/light immersive titlebar,
-    /// DWM open/close transitions, and hardware Mica (or zero-overhead solid backdrop when disabled).
+    /// DWM open/close transitions, and the requested hardware backdrop (Mica, Mica Alt, Acrylic, or None).
     /// </summary>
-    public static void ApplyNativeBackdropAndTransitions(IntPtr hwnd, bool isDark, bool useMica)
+    public static void ApplyNativeBackdropAndTransitions(IntPtr hwnd, bool isDark, AppBackdropPreference backdrop)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        ApplyNativeThemeAndCorners(hwnd, isDark);
+        SetSystemBackdropType(hwnd, backdrop);
+    }
+
+    /// <summary>
+    /// Updates native Windows 11 rounded corners, DWM transitions, and dark/light immersive titlebar
+    /// without altering the currently attached DWM system backdrop.
+    /// </summary>
+    public static void ApplyNativeThemeAndCorners(IntPtr hwnd, bool isDark)
     {
         if (hwnd == IntPtr.Zero) return;
 
@@ -144,9 +159,23 @@ public static class NativeWindowHelper
 
         var dark = isDark ? 1 : 0;
         DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+    }
 
-        var backdrop = useMica ? DWMSBT_MAINWINDOW : DWMSBT_NONE;
-        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+    /// <summary>
+    /// Attaches or detaches Windows 11 DWM system backdrop (Mica, Mica Alt, Acrylic, or None).
+    /// </summary>
+    public static void SetSystemBackdropType(IntPtr hwnd, AppBackdropPreference backdrop)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        var dwmBackdrop = backdrop switch
+        {
+            AppBackdropPreference.Mica    => DWMSBT_MAINWINDOW,
+            AppBackdropPreference.MicaAlt => DWMSBT_TABBEDWINDOW,
+            AppBackdropPreference.Acrylic => DWMSBT_TRANSIENTWINDOW,
+            _                             => DWMSBT_NONE
+        };
+        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref dwmBackdrop, sizeof(int));
     }
 
     public static void NativeRestore(IntPtr hwnd)

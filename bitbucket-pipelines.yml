@@ -9,7 +9,12 @@ definitions:
           - git clone --bare git@ssh.bitbucket.org:cedrickylo/rk84-software.git
           - cd rk84-software.git
           - git push --force git@github.com:Cedrickylo/rk84-win-app.git refs/heads/main:refs/heads/main
-          - git push --tags git@github.com:Cedrickylo/rk84-win-app.git
+          - |
+            if [ -n "$BITBUCKET_TAG" ]; then
+              git push git@github.com:Cedrickylo/rk84-win-app.git "refs/tags/${BITBUCKET_TAG}:refs/tags/${BITBUCKET_TAG}"
+            else
+              git push --tags git@github.com:Cedrickylo/rk84-win-app.git
+            fi
 
 pipelines:
   branches:

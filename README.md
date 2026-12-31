@@ -120,7 +120,8 @@ dotnet test RK84Lighting.sln -c Release
 
 ### Automated GitHub Releases
 GitHub Releases are automated via [`.github/workflows/release.yml`](.github/workflows/release.yml):
-- **Automatic on tag push:** Pushing a semantic version tag (e.g. `v1.2.0` or `v1.3.0-rc.1`) — directly to GitHub or mirrored via Bitbucket Pipelines — runs unit tests, compiles the Windows 11 installer (`RK84Lighting-Setup-<version>.exe`), packages a portable `.zip`, generates `SHA256SUMS.txt`, extracts release notes from `CHANGELOG.md`, and publishes the GitHub Release.
+- **Automatic on push to `main` (new `<Version>`):** Pushing a commit to `main` with a new unreleased `<Version>` in `RK84Lighting.App.csproj` (directly to GitHub or mirrored via Bitbucket Pipelines) automatically runs unit tests, compiles the Windows 11 installer (`RK84Lighting-Setup-<version>.exe`), packages a portable `.zip`, generates `SHA256SUMS.txt`, extracts release notes from `CHANGELOG.md`, creates the `v<version>` tag, and publishes the GitHub Release. Subsequent pushes to `main` for an already-published version skip cleanly.
+- **Automatic on tag push:** Pushing a semantic version tag (e.g. `v1.3.0` or `v1.3.1-rc.1`) also triggers the workflow immediately.
 - **Manual dispatch:** You can also trigger the **Release** workflow manually from the GitHub Actions tab with an optional tag, draft, or pre-release flag.
 
 ---

@@ -2,6 +2,8 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*.*.*'
   workflow_dispatch:
@@ -25,7 +27,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-windows
   cancel-in-progress: false
 
 jobs:
@@ -45,18 +47,39 @@ jobs:
       - name: Resolve release metadata
         id: meta
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_DRAFT: ${{ inputs.draft }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           $ErrorActionPreference = 'Stop'
 
-          if ($env:EVENT_NAME -eq 'push') {
+          $shouldRelease = $true
+          $isDraft = $false
+          $isPrerelease = $false
+
+          if ($env:EVENT_NAME -eq 'push' -and $env:REF_TYPE -eq 'tag') {
             $tag = $env:REF_NAME.Trim()
-            $isDraft = $false
-            $isPrerelease = $false
+          } elseif ($env:EVENT_NAME -eq 'push') {
+            [xml]$csproj = Get-Content 'src/RK84Lighting.App/RK84Lighting.App.csproj'
+            $csprojVersion = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+            $tag = "v$($csprojVersion.TrimStart('v', 'V'))"
+
+            $prevPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            & gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+            $alreadyPublished = ($LASTEXITCODE -eq 0)
+            $ErrorActionPreference = $prevPref
+
+            if ($alreadyPublished) {
+              $shouldRelease = $false
+              Write-Host "Release $tag already exists on GitHub; skipping automatic release for branch push."
+            } else {
+              Write-Host "Detected unreleased version $tag in RK84Lighting.App.csproj; starting automatic release."
+            }
           } else {
             $inputTag = if ($null -ne $env:INPUT_TAG) { $env:INPUT_TAG.Trim() } else { '' }
             if ([string]::IsNullOrWhiteSpace($inputTag)) {
@@ -79,22 +102,26 @@ jobs:
             $isPrerelease = $true
           }
 
+          Write-Host "Should release:     $shouldRelease"
           Write-Host "Release tag:        $tag"
           Write-Host "Release version:    $version"
           Write-Host "Draft:              $isDraft"
           Write-Host "Pre-release:        $isPrerelease"
 
+          "should_release=$($shouldRelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "is_draft=$($isDraft.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "is_prerelease=$($isPrerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Setup .NET 11 SDK
+        if: steps.meta.outputs.should_release == 'true'
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '11.0.x'
 
       - name: Ensure Inno Setup 6.6+
+        if: steps.meta.outputs.should_release == 'true'
         run: |
           $ErrorActionPreference = 'Stop'
 
@@ -144,6 +171,7 @@ jobs:
           $info.Location | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Build, test, and package release assets
+        if: steps.meta.outputs.should_release == 'true'
         env:
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
@@ -179,6 +207,7 @@ jobs:
 
       - name: Extract release notes from CHANGELOG.md
         id: notes
+        if: steps.meta.outputs.should_release == 'true'
         env:
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
@@ -225,6 +254,7 @@ jobs:
           "has_notes=$($hasNotes.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Create or update GitHub Release
+        if: steps.meta.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}

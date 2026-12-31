@@ -3,7 +3,7 @@
 
 #define MyAppName "RK84 Lighting"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.3.0"
+  #error MyAppVersion must be passed via /DMyAppVersion=<version> (use scripts\build-installer.ps1).
 #endif
 #define MyAppPublisher "RK84 Lighting"
 #define MyAppExeName "RK84Lighting.exe"

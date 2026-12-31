@@ -111,8 +111,8 @@ dotnet test RK84Lighting.sln -c Release
 # Compact single-file installer (~4 MB installer, ~6.8 MB installed; auto-fetches .NET 11 Desktop Runtime if missing)
 .\scripts\build-installer.ps1
 
-# Optional: override version explicitly (defaults to <Version> in RK84Lighting.App.csproj)
-.\scripts\build-installer.ps1 -Version 1.2.0
+# Optional: override version explicitly (defaults to <Version> in Directory.Build.props)
+.\scripts\build-installer.ps1 -Version 1.3.0
 
 # Optional: offline self-contained installer (bundles the .NET 11 runtime inside the installer)
 .\scripts\build-installer.ps1 -SelfContained
@@ -120,8 +120,7 @@ dotnet test RK84Lighting.sln -c Release
 
 ### Automated GitHub Releases
 GitHub Releases are automated via [`.github/workflows/release.yml`](.github/workflows/release.yml):
-- **Automatic on push to `main` (new `<Version>`):** Pushing a commit to `main` with a new unreleased `<Version>` in `RK84Lighting.App.csproj` (directly to GitHub or mirrored via Bitbucket Pipelines) automatically runs unit tests, compiles the Windows 11 installer (`RK84Lighting-Setup-<version>.exe`), packages a portable `.zip`, generates `SHA256SUMS.txt`, extracts release notes from `CHANGELOG.md`, creates the `v<version>` tag, and publishes the GitHub Release. Subsequent pushes to `main` for an already-published version skip cleanly.
-- **Automatic on tag push:** Pushing a semantic version tag (e.g. `v1.3.0` or `v1.3.1-rc.1`) also triggers the workflow immediately.
+- **Automatic on `v*` tag push:** Pushing a semantic version tag (e.g. `v1.3.0` or `v1.4.0-rc.1`) — directly to GitHub or mirrored via Bitbucket Pipelines — automatically stamps `<Version>` into `Directory.Build.props` in CI (without committing back to `main`), runs unit tests, compiles the Windows 11 installer (`RK84Lighting-Setup-<version>.exe`), packages a portable `.zip`, generates `SHA256SUMS.txt`, uses curated notes from `CHANGELOG.md` (or auto-generates them from Git commits via `scripts/generate-changelog.ps1` if no matching section exists), and publishes the GitHub Release.
 - **Manual dispatch:** You can also trigger the **Release** workflow manually from the GitHub Actions tab with an optional tag, draft, or pre-release flag.
 
 ---

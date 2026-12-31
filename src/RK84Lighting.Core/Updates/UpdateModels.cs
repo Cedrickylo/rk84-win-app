@@ -100,7 +100,7 @@ public sealed class ReleaseInfo
 
 public sealed class UpdateStatusSnapshot
 {
-    public string CurrentVersion { get; set; } = "1.3.0";
+    public string CurrentVersion { get; set; } = string.Empty;
     public UpdateState State { get; set; } = UpdateState.Idle;
     public ReleaseInfo? AvailableRelease { get; set; }
     public string StatusMessage { get; set; } = string.Empty;

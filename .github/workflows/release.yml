@@ -2,14 +2,12 @@ name: Release
 
 on:
   push:
-    branches:
-      - main
     tags:
-      - 'v*.*.*'
+      - 'v*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build and publish (e.g. v1.2.0). Leave empty to use <Version> from RK84Lighting.App.csproj.'
+        description: 'Release tag to build and publish (e.g. v1.3.0). Leave empty to use <Version> from Directory.Build.props.'
         required: false
         type: string
       draft:
@@ -27,7 +25,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-windows
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -44,48 +42,31 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Resolve release metadata
+      - name: Resolve release metadata and stamp version
         id: meta
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_DRAFT: ${{ inputs.draft }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           $ErrorActionPreference = 'Stop'
 
-          $shouldRelease = $true
           $isDraft = $false
           $isPrerelease = $false
 
-          if ($env:EVENT_NAME -eq 'push' -and $env:REF_TYPE -eq 'tag') {
+          if ($env:EVENT_NAME -eq 'push') {
             $tag = $env:REF_NAME.Trim()
-          } elseif ($env:EVENT_NAME -eq 'push') {
-            [xml]$csproj = Get-Content 'src/RK84Lighting.App/RK84Lighting.App.csproj'
-            $csprojVersion = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
-            $tag = "v$($csprojVersion.TrimStart('v', 'V'))"
-
-            $prevPref = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            & gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
-            $alreadyPublished = ($LASTEXITCODE -eq 0)
-            $ErrorActionPreference = $prevPref
-
-            if ($alreadyPublished) {
-              $shouldRelease = $false
-              Write-Host "Release $tag already exists on GitHub; skipping automatic release for branch push."
-            } else {
-              Write-Host "Detected unreleased version $tag in RK84Lighting.App.csproj; starting automatic release."
-            }
           } else {
             $inputTag = if ($null -ne $env:INPUT_TAG) { $env:INPUT_TAG.Trim() } else { '' }
             if ([string]::IsNullOrWhiteSpace($inputTag)) {
-              [xml]$csproj = Get-Content 'src/RK84Lighting.App/RK84Lighting.App.csproj'
-              $csprojVersion = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
-              $tag = "v$csprojVersion"
+              [xml]$propsXml = Get-Content 'Directory.Build.props'
+              $propsVersion = ($propsXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+              if ([string]::IsNullOrWhiteSpace($propsVersion)) {
+                throw 'Missing <Version> in Directory.Build.props.'
+              }
+              $tag = "v$($propsVersion.Trim().TrimStart('v', 'V'))"
             } else {
               $normalized = $inputTag.TrimStart('v', 'V')
               $tag = "v$normalized"
@@ -102,26 +83,32 @@ jobs:
             $isPrerelease = $true
           }
 
-          Write-Host "Should release:     $shouldRelease"
+          # Stamp resolved version into single-source Directory.Build.props in the CI workspace only (never committed back to main)
+          $propsPath = (Resolve-Path 'Directory.Build.props').Path
+          [xml]$props = Get-Content -Path $propsPath
+          $versionNode = $props.SelectSingleNode('/Project/PropertyGroup/Version')
+          if (-not $versionNode) {
+            throw "Missing /Project/PropertyGroup/Version in '$propsPath'."
+          }
+          $versionNode.InnerText = $version
+          $props.Save($propsPath)
+
           Write-Host "Release tag:        $tag"
-          Write-Host "Release version:    $version"
+          Write-Host "Release version:    $version (stamped into Directory.Build.props)"
           Write-Host "Draft:              $isDraft"
           Write-Host "Pre-release:        $isPrerelease"
 
-          "should_release=$($shouldRelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "is_draft=$($isDraft.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "is_prerelease=$($isPrerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Setup .NET 11 SDK
-        if: steps.meta.outputs.should_release == 'true'
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '11.0.x'
 
       - name: Ensure Inno Setup 6.6+
-        if: steps.meta.outputs.should_release == 'true'
         run: |
           $ErrorActionPreference = 'Stop'
 
@@ -171,7 +158,6 @@ jobs:
           $info.Location | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Build, test, and package release assets
-        if: steps.meta.outputs.should_release == 'true'
         env:
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
@@ -205,19 +191,21 @@ jobs:
           Write-Host '==> SHA256SUMS.txt:'
           Get-Content $checksumPath
 
-      - name: Extract release notes from CHANGELOG.md
+      - name: Build release notes (CHANGELOG.md or auto-generated)
         id: notes
-        if: steps.meta.outputs.should_release == 'true'
         env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
           $version = $env:RELEASE_VERSION
           $notesPath = Join-Path 'dist' 'release-notes.md'
-          $hasNotes = $false
+          $body = ''
+          $notesSource = 'generated'
 
           if (Test-Path 'CHANGELOG.md') {
-            $lines = Get-Content -Path 'CHANGELOG.md'
+            $lines = Get-Content -Path 'CHANGELOG.md' -Encoding utf8
             $escapedVersion = [regex]::Escape($version)
             $capturing = $false
             $sectionLines = [System.Collections.Generic.List[string]]::new()
@@ -235,33 +223,43 @@ jobs:
               }
             }
 
-            $body = ($sectionLines -join "`n").Trim()
-            if ($body) {
-              $hasNotes = $true
-              $checksums = (Get-Content -Path 'dist\SHA256SUMS.txt' -Raw).Trim()
-              $fullNotes = @(
-                $body
-                ''
-                '### Checksums (SHA-256)'
-                '```text'
-                $checksums
-                '```'
-              ) -join "`n"
-              [System.IO.File]::WriteAllText($notesPath, $fullNotes + "`n", [System.Text.UTF8Encoding]::new($false))
+            $curated = ($sectionLines -join "`n").Trim()
+            if (-not [string]::IsNullOrWhiteSpace($curated)) {
+              $body = $curated
+              $notesSource = 'changelog'
             }
           }
 
-          "has_notes=$($hasNotes.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          if ([string]::IsNullOrWhiteSpace($body)) {
+            Write-Host "No matching '## [$version]' section in CHANGELOG.md; generating release notes from Git commits..."
+            $generatedPath = Join-Path 'dist' 'generated-notes.md'
+            .\scripts\generate-changelog.ps1 -Tag $tag -OutputPath $generatedPath
+            $body = (Get-Content -Path $generatedPath -Raw -Encoding utf8).Trim()
+          } else {
+            Write-Host "Using curated release notes for [$version] from CHANGELOG.md."
+          }
+
+          $checksums = (Get-Content -Path 'dist\SHA256SUMS.txt' -Raw -Encoding utf8).Trim()
+          $fullNotes = @(
+            $body
+            ''
+            '### Checksums (SHA-256)'
+            '```text'
+            $checksums
+            '```'
+          ) -join "`n"
+
+          [System.IO.File]::WriteAllText($notesPath, $fullNotes + "`n", [System.Text.UTF8Encoding]::new($false))
+          Write-Host "==> Release notes ($notesSource):"
+          Get-Content $notesPath -Encoding utf8
 
       - name: Create or update GitHub Release
-        if: steps.meta.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
           IS_DRAFT: ${{ steps.meta.outputs.is_draft }}
           IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
-          HAS_NOTES: ${{ steps.notes.outputs.has_notes }}
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:RELEASE_TAG
@@ -284,10 +282,7 @@ jobs:
             & gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
             if ($LASTEXITCODE -ne 0) { throw "Failed to upload assets to release $tag." }
 
-            $editArgs = @('release', 'edit', $tag, '--repo', $env:GITHUB_REPOSITORY, '--title', $title)
-            if ($env:HAS_NOTES -eq 'true') {
-              $editArgs += @('--notes-file', 'dist/release-notes.md')
-            }
+            $editArgs = @('release', 'edit', $tag, '--repo', $env:GITHUB_REPOSITORY, '--title', $title, '--notes-file', 'dist/release-notes.md')
             if ($env:IS_PRERELEASE -eq 'true') {
               $editArgs += '--prerelease'
             }
@@ -298,13 +293,9 @@ jobs:
             $createArgs = @('release', 'create', $tag) + $assets + @(
               '--repo', $env:GITHUB_REPOSITORY,
               '--target', $env:GITHUB_SHA,
-              '--title', $title
+              '--title', $title,
+              '--notes-file', 'dist/release-notes.md'
             )
-            if ($env:HAS_NOTES -eq 'true') {
-              $createArgs += @('--notes-file', 'dist/release-notes.md')
-            } else {
-              $createArgs += '--generate-notes'
-            }
             if ($env:IS_DRAFT -eq 'true') {
               $createArgs += '--draft'
             }

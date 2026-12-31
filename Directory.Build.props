@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- Single source of truth for local builds; stamped from the v* tag in CI during releases -->
+    <Version>1.3.0</Version>
+  </PropertyGroup>
+</Project>

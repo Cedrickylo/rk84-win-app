@@ -10,16 +10,26 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue) -and (Test-Path "C:\
 }
 
 $csprojPath = Join-Path $root "src\RK84Lighting.App\RK84Lighting.App.csproj"
+$versionPropsPath = Join-Path $root "Directory.Build.props"
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    [xml]$csproj = Get-Content $csprojPath
-    $Version = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+    if (-not (Test-Path $versionPropsPath)) {
+        throw "Single-source version file not found at '$versionPropsPath'. Pass -Version or create Directory.Build.props with <Version>."
+    }
+    [xml]$propsXml = Get-Content $versionPropsPath
+    $Version = ($propsXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+    if ([string]::IsNullOrWhiteSpace($Version)) {
+        throw "Missing <Version> element in '$versionPropsPath'."
+    }
 }
 $Version = $Version.Trim().TrimStart('v', 'V')
+if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+    throw "Invalid semantic version '$Version'. Expected MAJOR.MINOR.PATCH (optional -prerelease)."
+}
 
 Write-Host "==> Building RK84 Lighting v$Version..." -ForegroundColor Cyan
 
 Write-Host "==> Running unit tests..." -ForegroundColor Cyan
-dotnet test "$root\RK84Lighting.sln" -c Release --nologo
+dotnet test "$root\RK84Lighting.sln" -c Release "-p:Version=$Version" --nologo
 if ($LASTEXITCODE -ne 0) { throw "Tests failed." }
 
 $publishDir = Join-Path $root "publish\win-x64"

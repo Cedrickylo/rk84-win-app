@@ -172,6 +172,33 @@ public sealed class UpdateServiceTests
     }
 
     [Fact]
+    public void ParseRelease_IgnoresOfflineInstallerWhenNoOnlineInstallerAssetExists()
+    {
+        var dto = new GitHubReleaseDto
+        {
+            TagName = "v1.4.0",
+            Name = "RK84 Lighting v1.4.0",
+            Draft = false,
+            Prerelease = false,
+            Assets = new List<GitHubAssetDto>
+            {
+                new()
+                {
+                    Name = "RK84Lighting-Setup-1.4.0-offline.exe",
+                    BrowserDownloadUrl = "https://example.test/RK84Lighting-Setup-1.4.0-offline.exe",
+                    Size = 64_000_000
+                }
+            }
+        };
+
+        var release = GitHubUpdateService.ParseRelease(dto);
+
+        Assert.NotNull(release);
+        Assert.Null(release!.InstallerAssetName);
+        Assert.Null(release.InstallerDownloadUrl);
+    }
+
+    [Fact]
     public async Task CheckForUpdateAsync_Handles304NotModifiedAndNetworkExceptionsGracefully()
     {
         var net = new StubConnectivityChecker { Online = true };

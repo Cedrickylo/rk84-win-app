@@ -10,10 +10,16 @@ definitions:
           - cd rk84-software.git
           - git push --force git@github.com:Cedrickylo/rk84-win-app.git refs/heads/main:refs/heads/main
           - |
+            REMOTE="git@github.com:Cedrickylo/rk84-win-app.git"
             if [ -n "$BITBUCKET_TAG" ]; then
-              git push git@github.com:Cedrickylo/rk84-win-app.git "refs/tags/${BITBUCKET_TAG}:refs/tags/${BITBUCKET_TAG}"
+              git push --force "$REMOTE" "refs/tags/${BITBUCKET_TAG}:refs/tags/${BITBUCKET_TAG}"
             else
-              git push --tags git@github.com:Cedrickylo/rk84-win-app.git
+              REMOTE_TAGS="$(git ls-remote --tags --refs "$REMOTE" | awk '{print $2}')"
+              git for-each-ref --format='%(refname)' refs/tags | while IFS= read -r ref; do
+                if ! printf '%s\n' "$REMOTE_TAGS" | grep -Fxq "$ref"; then
+                  git push "$REMOTE" "$ref:$ref" || exit 1
+                fi
+              done
             fi
 
 pipelines:

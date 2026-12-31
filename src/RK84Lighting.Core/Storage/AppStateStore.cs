@@ -4,6 +4,7 @@ using Microsoft.Win32;
 using RK84Lighting.Core.Automation;
 using RK84Lighting.Core.Layout;
 using RK84Lighting.Core.Models;
+using RK84Lighting.Core.Updates;
 
 namespace RK84Lighting.Core.Storage;
 
@@ -124,6 +125,7 @@ public sealed class AppStateDocument
     public GlobalHotkeyOptions Hotkeys { get; set; } = new();
     public KeyBlockerOptions KeyBlocker { get; set; } = new();
     public AppPreferences Preferences { get; set; } = new();
+    public UpdateOptions Updates { get; set; } = new();
     public List<SavedLightingProfile> Profiles { get; set; } = new();
 }
 
@@ -177,6 +179,8 @@ public sealed class AppStateStore
                     doc.Preferences ??= new AppPreferences();
                     if (string.IsNullOrWhiteSpace(doc.Preferences.BackdropType))
                         doc.Preferences.SetBackdropPreference(doc.Preferences.GetEffectiveBackdropPreference());
+                    doc.Updates ??= new UpdateOptions();
+                    doc.Updates.CheckIntervalDays = doc.Updates.GetClampedIntervalDays();
                     doc.Profiles ??= CreateDefaultProfiles();
                     if (doc.Profiles.Count == 0)
                         doc.Profiles = CreateDefaultProfiles();
@@ -208,6 +212,7 @@ public sealed class AppStateStore
             AppRules = new List<AppProfileRule>(),
             Hotkeys = new GlobalHotkeyOptions(),
             Preferences = new AppPreferences(),
+            Updates = new UpdateOptions(),
             Profiles = CreateDefaultProfiles()
         };
     }

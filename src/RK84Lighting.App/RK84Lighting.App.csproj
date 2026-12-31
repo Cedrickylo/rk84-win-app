@@ -10,7 +10,7 @@
     <RootNamespace>RK84Lighting.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <Product>RK84 Lighting</Product>
     <Description>Native Windows 11 lighting control and Dynamic Lighting sync for Royal Kludge RK84 keyboards</Description>
 

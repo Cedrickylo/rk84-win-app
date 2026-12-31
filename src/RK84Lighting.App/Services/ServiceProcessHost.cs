@@ -58,7 +58,8 @@ public static class ServiceProcessHost
                 engine.EnableWindowsSync,
                 engine.Brightness,
                 engine.KeyBlockerFeatureEnabled,
-                engine.IsKeyBlockerLocked);
+                engine.IsKeyBlockerLocked,
+                engine.AvailableUpdateVersion);
 
             tray.ApplyNativeMenuTheme(engine.ThemePreference);
 
@@ -73,6 +74,10 @@ public static class ServiceProcessHost
             engine.ThemePreferenceChanged += pref => tray.Post(() => tray.ApplyNativeMenuTheme(pref));
             engine.TrayStateChanged += () => tray.Post(() => tray.UpdateState(engine.IsConnected, engine.TrayTooltip));
             engine.SnapshotUpdated += snap => ipcServer.SendSnapshot(snap);
+            engine.UpdateAvailableNotificationRequested += release => tray.Post(() =>
+                tray.ShowUpdateNotification(
+                    release.Version,
+                    "Click to view release notes and update automatically."));
             engine.ShutdownRequested += () =>
             {
                 cleanExit = true;
@@ -87,6 +92,7 @@ public static class ServiceProcessHost
                     engine.HandleGlobalHotkey((HotkeyAction)id);
             };
             tray.OpenRequested += () => ProcessLauncher.OpenOrActivateUi();
+            tray.OpenUpdateRequested += () => ProcessLauncher.OpenOrActivateUi(showUpdate: true);
             tray.ToggleLightingRequested += () => engine.ToggleLighting();
             tray.ToggleWindowsSyncRequested += () => engine.ToggleWindowsSync();
             tray.ToggleKeyBlockerRequested += () => engine.ToggleKeyBlockerLock();

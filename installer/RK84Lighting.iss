@@ -3,7 +3,7 @@
 
 #define MyAppName "RK84 Lighting"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.0"
+  #define MyAppVersion "1.3.0"
 #endif
 #define MyAppPublisher "RK84 Lighting"
 #define MyAppExeName "RK84Lighting.exe"
@@ -61,10 +61,26 @@ Type: filesandordirs; Name: "{app}"
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifnotsilent; Check: HasLaunchAfterUpdateParam
 
 [Code]
 var
   DownloadPage: TDownloadWizardPage;
+
+function HasLaunchAfterUpdateParam: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    if CompareText(ParamStr(I), '/LAUNCHAFTERUPDATE') = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
 
 function IsDotNet11DesktopInstalled: Boolean;
 var

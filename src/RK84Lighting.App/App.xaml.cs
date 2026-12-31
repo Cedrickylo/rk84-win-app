@@ -28,9 +28,11 @@ public partial class App : Application
     }
 
     private readonly IpcPipeClient? _prewarmedIpc;
+    private readonly bool _showUpdateOnStartup;
     private readonly EnergySaverMonitor _energySaverMonitor = new();
     private Mutex? _uiMutex;
     private EventWaitHandle? _activateSignal;
+    private EventWaitHandle? _showUpdateSignal;
     private EventWaitHandle? _shutdownSignal;
     private CancellationTokenSource? _signalCts;
     private MainViewModel? _viewModel;
@@ -38,9 +40,10 @@ public partial class App : Application
     private bool _isShuttingDown;
     private static bool _isEnergySaverActive;
 
-    public App(IpcPipeClient? prewarmedIpc = null)
+    public App(IpcPipeClient? prewarmedIpc = null, bool showUpdateOnStartup = false)
     {
         _prewarmedIpc = prewarmedIpc;
+        _showUpdateOnStartup = showUpdateOnStartup;
     }
 
     protected override void OnStartup(StartupEventArgs e)
@@ -98,12 +101,16 @@ public partial class App : Application
         if (!isFirstUi)
         {
             _prewarmedIpc?.Dispose();
-            ProcessLauncher.TrySignalUiActivate();
+            if (_showUpdateOnStartup)
+                ProcessLauncher.TrySignalUiShowUpdate();
+            else
+                ProcessLauncher.TrySignalUiActivate();
             Shutdown(0);
             return;
         }
 
         _activateSignal = new EventWaitHandle(false, EventResetMode.AutoReset, IpcConstants.UiActivateEventName);
+        _showUpdateSignal = new EventWaitHandle(false, EventResetMode.AutoReset, IpcConstants.UiShowUpdateEventName);
         _shutdownSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ProcessLauncher.UiShutdownEventName);
         _signalCts = new CancellationTokenSource();
         StartSignalListener(_signalCts.Token);
@@ -139,6 +146,9 @@ public partial class App : Application
             ApplyUiPowerMode(_isEnergySaverActive, trimWorkingSet: false);
             win.Show();
             win.Activate();
+
+            if (_showUpdateOnStartup)
+                win.RequestOpenUpdateDialogWhenReady();
         }
         catch (Exception ex)
         {
@@ -151,13 +161,19 @@ public partial class App : Application
     {
         Task.Run(() =>
         {
-            var handles = new[] { _activateSignal!, _shutdownSignal!, ct.WaitHandle };
+            var handles = new[] { _activateSignal!, _showUpdateSignal!, _shutdownSignal!, ct.WaitHandle };
             while (!ct.IsCancellationRequested)
             {
                 var idx = WaitHandle.WaitAny(handles);
                 if (idx == 0)
                     Dispatcher.Invoke(() => _mainWindow?.RestoreAndActivate());
                 else if (idx == 1)
+                    Dispatcher.Invoke(() =>
+                    {
+                        _mainWindow?.RestoreAndActivate();
+                        _mainWindow?.RequestOpenUpdateDialogWhenReady();
+                    });
+                else if (idx == 2)
                     Dispatcher.Invoke(ShutdownUiProcess);
                 else
                     break;
@@ -246,6 +262,7 @@ public partial class App : Application
         _mainWindow = null;
         try { _viewModel?.Dispose(); } catch { }
         try { _activateSignal?.Dispose(); } catch { }
+        try { _showUpdateSignal?.Dispose(); } catch { }
         try { _shutdownSignal?.Dispose(); } catch { }
         try { _uiMutex?.ReleaseMutex(); } catch { }
         try { _uiMutex?.Dispose(); } catch { }

@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using RK84Lighting.Core.Hid;
 using RK84Lighting.Core.Models;
 using RK84Lighting.Core.Storage;
+using RK84Lighting.Core.Updates;
 using RK84Lighting.Core.WindowsSync;
 
 namespace RK84Lighting.Core.Ipc;
@@ -14,6 +15,7 @@ public static class IpcConstants
     public const string ServiceReadyEventName = "Local\\RK84Lighting_Service_Ready_v1";
     public const string UiMutexName = "Local\\RK84Lighting_UI_Mutex_v1";
     public const string UiActivateEventName = "Local\\RK84Lighting_UI_Activate_v1";
+    public const string UiShowUpdateEventName = "Local\\RK84Lighting_UI_ShowUpdate_v1";
 }
 
 public enum IpcCommandType
@@ -31,6 +33,11 @@ public enum IpcCommandType
     SetQuickBrightness,
     SyncWithWindowsNow,
     SwitchToManualMode,
+    CheckForUpdatesNow,
+    DownloadAndInstallUpdate,
+    CancelUpdateDownload,
+    SkipUpdateVersion,
+    DismissUpdateBanner,
     ShutdownService
 }
 
@@ -63,6 +70,7 @@ public sealed class EngineSnapshot
     public bool HasUnsavedPerKeyChanges { get; set; }
     public Dictionary<int, RgbColor> LiveDeckColors { get; set; } = new();
     public List<string> DiagnosticLogs { get; set; } = new();
+    public UpdateStatusSnapshot UpdateStatus { get; set; } = new();
 }
 
 [JsonSourceGenerationOptions(WriteIndented = false, UseStringEnumConverter = true)]

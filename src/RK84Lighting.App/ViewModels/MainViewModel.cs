@@ -12,6 +12,7 @@ using RK84Lighting.Core.Ipc;
 using RK84Lighting.Core.Layout;
 using RK84Lighting.Core.Models;
 using RK84Lighting.Core.Storage;
+using RK84Lighting.Core.Updates;
 using RK84Lighting.Core.WindowsSync;
 
 namespace RK84Lighting.App.ViewModels;
@@ -272,8 +273,123 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public string CurrentThemePreference => ThemeIndex switch { 1 => "Dark", 2 => "Light", _ => "System" };
 
+    // --- App Updates ---
+    private static readonly int[] UpdateIntervalPresets = { 1, 3, 7, 14, 30 };
+
+    [ObservableProperty] private bool _autoCheckUpdatesEnabled = true;
+    [ObservableProperty] private int _updateIntervalPresetIndex = 2; // 0=1d, 1=3d, 2=7d, 3=14d, 4=30d, 5=Custom
+    [ObservableProperty] private double? _customUpdateIntervalDays = 7;
+
+    [ObservableProperty] private string _currentAppVersion = SemVerComparer.GetCurrentAppVersion();
+    [ObservableProperty] private UpdateState _updateState = UpdateState.Idle;
+    [ObservableProperty] private ReleaseInfo? _availableRelease;
+    [ObservableProperty] private string _updateStatusMessage = string.Empty;
+    [ObservableProperty] private string _updateErrorMessage = string.Empty;
+    [ObservableProperty] private DateTime? _lastUpdateCheckedUtc;
+    [ObservableProperty] private double _updateDownloadProgressPercent;
+    [ObservableProperty] private long _updateBytesDownloaded;
+    [ObservableProperty] private long _updateTotalBytes;
+    [ObservableProperty] private double _updateBytesPerSecond;
+    [ObservableProperty] private UpdateInstallMode _updateInstallMode = UpdateInstallMode.Installer;
+    [ObservableProperty] private bool _isUpdateBannerDismissed;
+
+    public bool IsCustomUpdateInterval => UpdateIntervalPresetIndex == 5;
+    public bool IsCheckingForUpdates => UpdateState == UpdateState.Checking;
+    public bool IsUpdateDownloadActive => UpdateState is UpdateState.Downloading or UpdateState.Verifying or UpdateState.Installing;
+    public bool IsUpdateProgressIndeterminate =>
+        UpdateState is UpdateState.Verifying or UpdateState.Installing ||
+        (UpdateState == UpdateState.Downloading && UpdateTotalBytes <= 0);
+    public bool IsUpdateBusy => IsCheckingForUpdates || IsUpdateDownloadActive;
+    public bool CanCheckForUpdates => !IsUpdateBusy;
+    public bool CanStartUpdateDownload => HasAvailableUpdate && !IsUpdateDownloadActive && !IsCheckingForUpdates;
+    public bool CanSkipUpdate => !IsUpdateDownloadActive;
+    public bool CanCancelUpdateDownload => UpdateState == UpdateState.Downloading;
+    public bool HasAvailableUpdate =>
+        AvailableRelease is not null &&
+        UpdateState is UpdateState.UpdateAvailable or UpdateState.Downloading or UpdateState.Verifying or UpdateState.Installing;
+    public bool ShowUpdateBanner => HasAvailableUpdate && !IsUpdateBannerDismissed;
+    public bool HasUpdateError => !string.IsNullOrWhiteSpace(UpdateErrorMessage);
+    public string CurrentAppVersionTitle => $"RK84 Lighting v{CurrentAppVersion}";
+    public string CheckNowButtonText => IsCheckingForUpdates ? "Checking…" : "Check now";
+    public string UpdateBannerTitle => AvailableRelease is not null
+        ? $"RK84 Lighting v{AvailableRelease.Version} is available"
+        : string.Empty;
+
+    public string UpdateStatusSubtitle
+    {
+        get
+        {
+            if (IsCheckingForUpdates)
+                return "Checking GitHub Releases…";
+            if (IsUpdateDownloadActive)
+                return UpdateProgressText;
+            if (HasAvailableUpdate && AvailableRelease is not null)
+                return $"Update v{AvailableRelease.Version} is ready — view release notes or install automatically";
+            if (UpdateState == UpdateState.Offline)
+                return "You're offline — connect to the internet to check for updates";
+            if (UpdateState == UpdateState.Error && !string.IsNullOrWhiteSpace(UpdateStatusMessage))
+                return UpdateStatusMessage;
+
+            var prefix = UpdateState == UpdateState.UpToDate
+                ? "Up to date"
+                : AutoCheckUpdatesEnabled
+                    ? "Checks GitHub Releases in the background"
+                    : "Automatic checks are off";
+            return $"{prefix} · {FormatLastChecked(LastUpdateCheckedUtc)}";
+        }
+    }
+
+    public string UpdateVersionTransitionText => AvailableRelease is not null
+        ? $"v{CurrentAppVersion}  →  v{AvailableRelease.Version}"
+        : $"v{CurrentAppVersion}";
+
+    public string UpdateReleaseMetaText
+    {
+        get
+        {
+            if (AvailableRelease is null) return string.Empty;
+            var parts = new List<string>(2);
+            if (AvailableRelease.PublishedAtUtc is { } pub)
+                parts.Add($"Released {pub.ToLocalTime():MMM d, yyyy}");
+            var (_, _, sizeBytes) = AvailableRelease.SelectAsset(UpdateInstallMode);
+            if (sizeBytes > 0)
+            {
+                var modeLabel = UpdateInstallMode == UpdateInstallMode.Portable ? "Portable" : "Installer";
+                parts.Add($"{FormatBytes(sizeBytes)} ({modeLabel})");
+            }
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public string UpdateProgressText
+    {
+        get
+        {
+            var assetName = AvailableRelease?.SelectAsset(UpdateInstallMode).AssetName ?? "update";
+            return UpdateState switch
+            {
+                UpdateState.Downloading when UpdateTotalBytes > 0 =>
+                    $"Downloading {assetName}… {FormatBytes(UpdateBytesDownloaded)} / {FormatBytes(UpdateTotalBytes)} ({UpdateDownloadProgressPercent:0}%)",
+                UpdateState.Downloading =>
+                    $"Downloading {assetName}… {FormatBytes(UpdateBytesDownloaded)}",
+                UpdateState.Verifying =>
+                    "Verifying SHA-256 checksum…",
+                UpdateState.Installing =>
+                    "Launching updater…",
+                _ => string.Empty
+            };
+        }
+    }
+
+    public string UpdateProgressSpeedText =>
+        UpdateState == UpdateState.Downloading && UpdateBytesPerSecond > 0
+            ? $"{FormatBytes((long)UpdateBytesPerSecond)}/s"
+            : string.Empty;
+
     public event Action<string>? ThemeChangeRequested;
     public event Action<string>? NavigateRequested;
+    public event Action? OpenUpdateDialogRequested;
+    public event Action? UpdateSnapshotReady;
 
     public MainViewModel(IpcPipeClient? prewarmedIpc = null)
     {
@@ -407,6 +523,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 DiagnosticLogs.Add(l);
 
             ApplyDocumentToProperties(_document, updatePerKeyEditor: !HasUnsavedPerKeyChanges);
+            ApplyUpdateSnapshot(snap.UpdateStatus);
             UpdateWindowsSnapshotSummary();
 
             if (snap.LiveDeckColors.Count > 0)
@@ -430,6 +547,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             ThemeChangeRequested?.Invoke(CurrentThemePreference);
         }
+
+        UpdateSnapshotReady?.Invoke();
     }
 
     private void ApplyDocumentToProperties(AppStateDocument doc, bool updatePerKeyEditor)
@@ -511,6 +630,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         };
         IsWindowsTransparencyEnabled = WindowsSnapshot.TransparencyEnabled;
         ThemeIndex = doc.Preferences.Theme switch { "Dark" => 1, "Light" => 2, _ => 0 };
+
+        AutoCheckUpdatesEnabled = doc.Updates.AutoCheckEnabled;
+        ApplyUpdateIntervalDaysToUi(doc.Updates.GetClampedIntervalDays());
+        LastUpdateCheckedUtc = doc.Updates.LastCheckedUtc;
+        RaiseUpdateDerivedProperties();
 
         // Preserve editor target while user is actively editing a profile
         if (!IsEditingProfile)
@@ -1214,6 +1338,206 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         PushConfigUpdate();
     }
 
+    // --- App Updates ---
+
+    partial void OnAutoCheckUpdatesEnabledChanged(bool value)
+    {
+        OnPropertyChanged(nameof(UpdateStatusSubtitle));
+        if (_isInitializing || _suppressSend) return;
+        PushConfigUpdate();
+    }
+
+    partial void OnUpdateIntervalPresetIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsCustomUpdateInterval));
+        if (_isInitializing || _suppressSend) return;
+        if (value >= 0 && value < UpdateIntervalPresets.Length)
+        {
+            _suppressSend = true;
+            try { CustomUpdateIntervalDays = UpdateIntervalPresets[value]; }
+            finally { _suppressSend = false; }
+        }
+        PushConfigUpdate();
+    }
+
+    partial void OnCustomUpdateIntervalDaysChanged(double? value)
+    {
+        if (_isInitializing || _suppressSend) return;
+        if (value is null) return;
+
+        var clamped = Math.Clamp((int)Math.Round(value.Value), UpdateOptions.MinIntervalDays, UpdateOptions.MaxIntervalDays);
+        if (Math.Abs(value.Value - clamped) > 0.001)
+        {
+            _suppressSend = true;
+            try { CustomUpdateIntervalDays = clamped; }
+            finally { _suppressSend = false; }
+        }
+
+        PushConfigUpdate();
+    }
+
+    private int GetEffectiveUpdateIntervalDays()
+    {
+        if (UpdateIntervalPresetIndex >= 0 && UpdateIntervalPresetIndex < UpdateIntervalPresets.Length)
+            return UpdateIntervalPresets[UpdateIntervalPresetIndex];
+
+        return Math.Clamp(
+            (int)Math.Round(CustomUpdateIntervalDays ?? UpdateOptions.DefaultIntervalDays),
+            UpdateOptions.MinIntervalDays,
+            UpdateOptions.MaxIntervalDays);
+    }
+
+    private void ApplyUpdateIntervalDaysToUi(int days)
+    {
+        days = Math.Clamp(days, UpdateOptions.MinIntervalDays, UpdateOptions.MaxIntervalDays);
+        var presetIdx = Array.IndexOf(UpdateIntervalPresets, days);
+        if (presetIdx >= 0 && UpdateIntervalPresetIndex != 5)
+        {
+            UpdateIntervalPresetIndex = presetIdx;
+            CustomUpdateIntervalDays = days;
+        }
+        else if (presetIdx < 0)
+        {
+            UpdateIntervalPresetIndex = 5;
+            CustomUpdateIntervalDays = days;
+        }
+        else
+        {
+            CustomUpdateIntervalDays = days;
+        }
+        OnPropertyChanged(nameof(IsCustomUpdateInterval));
+    }
+
+    private void ApplyUpdateSnapshot(UpdateStatusSnapshot? snap)
+    {
+        if (snap is null) return;
+
+        if (!string.IsNullOrWhiteSpace(snap.CurrentVersion))
+            CurrentAppVersion = snap.CurrentVersion;
+        UpdateState = snap.State;
+        AvailableRelease = snap.AvailableRelease;
+        UpdateStatusMessage = snap.StatusMessage ?? string.Empty;
+        UpdateErrorMessage = snap.ErrorMessage ?? string.Empty;
+        LastUpdateCheckedUtc = snap.LastCheckedUtc ?? _document.Updates.LastCheckedUtc;
+        UpdateDownloadProgressPercent = snap.DownloadProgressPercent;
+        UpdateBytesDownloaded = snap.BytesDownloaded;
+        UpdateTotalBytes = snap.TotalBytes;
+        UpdateBytesPerSecond = snap.BytesPerSecond;
+        UpdateInstallMode = snap.InstallMode;
+        IsUpdateBannerDismissed = snap.IsBannerDismissed;
+
+        RaiseUpdateDerivedProperties();
+    }
+
+    private void RaiseUpdateDerivedProperties()
+    {
+        OnPropertyChanged(nameof(IsCheckingForUpdates));
+        OnPropertyChanged(nameof(IsUpdateDownloadActive));
+        OnPropertyChanged(nameof(IsUpdateProgressIndeterminate));
+        OnPropertyChanged(nameof(IsUpdateBusy));
+        OnPropertyChanged(nameof(CanCheckForUpdates));
+        OnPropertyChanged(nameof(CanStartUpdateDownload));
+        OnPropertyChanged(nameof(CanSkipUpdate));
+        OnPropertyChanged(nameof(CanCancelUpdateDownload));
+        OnPropertyChanged(nameof(HasAvailableUpdate));
+        OnPropertyChanged(nameof(ShowUpdateBanner));
+        OnPropertyChanged(nameof(HasUpdateError));
+        OnPropertyChanged(nameof(CurrentAppVersionTitle));
+        OnPropertyChanged(nameof(CheckNowButtonText));
+        OnPropertyChanged(nameof(UpdateBannerTitle));
+        OnPropertyChanged(nameof(UpdateStatusSubtitle));
+        OnPropertyChanged(nameof(UpdateVersionTransitionText));
+        OnPropertyChanged(nameof(UpdateReleaseMetaText));
+        OnPropertyChanged(nameof(UpdateProgressText));
+        OnPropertyChanged(nameof(UpdateProgressSpeedText));
+    }
+
+    [RelayCommand]
+    private void CheckForUpdates()
+    {
+        if (!CanCheckForUpdates) return;
+        _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.CheckForUpdatesNow });
+    }
+
+    [RelayCommand]
+    private void OpenUpdateDialog()
+    {
+        if (!HasAvailableUpdate) return;
+        OpenUpdateDialogRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    private void OpenUpdateAndDownload()
+    {
+        if (!HasAvailableUpdate) return;
+        OpenUpdateDialogRequested?.Invoke();
+        if (CanStartUpdateDownload)
+            _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.DownloadAndInstallUpdate });
+    }
+
+    [RelayCommand]
+    private void DownloadAndInstallUpdate()
+    {
+        if (!CanStartUpdateDownload) return;
+        _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.DownloadAndInstallUpdate });
+    }
+
+    [RelayCommand]
+    private void CancelUpdateDownload()
+    {
+        if (!CanCancelUpdateDownload) return;
+        _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.CancelUpdateDownload });
+    }
+
+    [RelayCommand]
+    private void SkipUpdateVersion()
+    {
+        if (!HasAvailableUpdate || IsUpdateDownloadActive) return;
+        _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.SkipUpdateVersion });
+    }
+
+    [RelayCommand]
+    private void DismissUpdateBanner()
+    {
+        IsUpdateBannerDismissed = true;
+        OnPropertyChanged(nameof(ShowUpdateBanner));
+        _ipcClient.SendCommand(new IpcCommand { Type = IpcCommandType.DismissUpdateBanner });
+    }
+
+    [RelayCommand]
+    private void OpenReleaseOnGitHub()
+    {
+        var url = AvailableRelease?.HtmlUrl;
+        if (string.IsNullOrWhiteSpace(url))
+            url = GitHubUpdateService.ReleasesPageUrl;
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private static string FormatLastChecked(DateTime? utc)
+    {
+        if (utc is null) return "Never checked";
+        var local = utc.Value.ToLocalTime();
+        var diff = DateTime.Now - local;
+        if (diff.TotalMinutes < 1) return "Last checked just now";
+        if (diff.TotalHours < 1) return $"Last checked {(int)diff.TotalMinutes}m ago";
+        if (local.Date == DateTime.Today) return $"Last checked today at {local:h:mm tt}";
+        if (local.Date == DateTime.Today.AddDays(-1)) return $"Last checked yesterday at {local:h:mm tt}";
+        return $"Last checked {local:MMM d, yyyy}";
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        var kb = bytes / 1024.0;
+        if (kb < 1024) return $"{kb:0.#} KB";
+        var mb = kb / 1024.0;
+        return $"{mb:0.##} MB";
+    }
+
     private Rk84LightingState BuildCurrentStateFromUi() => new()
     {
         Enabled = LightingEnabled,
@@ -1297,6 +1621,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _document.Preferences.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
         _document.Preferences.SetBackdropPreference(CurrentBackdropPreference);
         _document.Preferences.Theme = CurrentThemePreference;
+        _document.Updates.AutoCheckEnabled = AutoCheckUpdatesEnabled;
+        _document.Updates.CheckIntervalDays = GetEffectiveUpdateIntervalDays();
         _document.Profiles = Profiles.ToList();
 
         _ipcClient.SendCommand(new IpcCommand

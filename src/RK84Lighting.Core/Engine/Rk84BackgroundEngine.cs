@@ -4,6 +4,7 @@ using RK84Lighting.Core.Ipc;
 using RK84Lighting.Core.Layout;
 using RK84Lighting.Core.Models;
 using RK84Lighting.Core.Storage;
+using RK84Lighting.Core.Updates;
 using RK84Lighting.Core.WindowsSync;
 
 namespace RK84Lighting.Core.Engine;
@@ -23,6 +24,8 @@ public sealed class Rk84BackgroundEngine : IDisposable
     private readonly WindowsSyncWatcher _windowsWatcher = new();
     private readonly EnergySaverMonitor _energySaverMonitor = new();
     private readonly KeyBlockerService _keyBlocker = new();
+    private readonly INetworkConnectivityChecker _networkConnectivity;
+    private readonly GitHubUpdateService _updateService;
 
     private readonly Timer _transientHeartbeatTimer;
     private readonly Timer _lockKeyTimer;
@@ -30,8 +33,15 @@ public sealed class Rk84BackgroundEngine : IDisposable
     private readonly Timer _diskSaveDebounceTimer;
     private readonly Timer _usbDebounceTimer;
     private readonly Timer _idleTrimTimer;
+    private readonly Timer _updateCheckTimer;
+    private readonly Timer _deferredUpdateCheckTimer;
 
     private AppStateDocument _document;
+    private UpdateStatusSnapshot _updateStatus;
+    private CancellationTokenSource? _updateCheckCts;
+    private CancellationTokenSource? _updateDownloadCts;
+    private bool _isUpdateCheckRunning;
+    private bool _isUpdateDownloadRunning;
     private DynamicLightingSnapshot _windowsSnapshot;
     private Rk84DeviceInfo? _activeDevice;
     private List<Rk84DeviceInfo> _detectedDevices = new();
@@ -74,6 +84,10 @@ public sealed class Rk84BackgroundEngine : IDisposable
     public bool IsKeyBlockerLocked => _document.KeyBlocker.FeatureEnabled && _document.KeyBlocker.IsLocked;
     public bool GlobalHotkeysEnabled => _document.Hotkeys.Enabled;
     public string ThemePreference => _document.Preferences.Theme;
+    public string? AvailableUpdateVersion =>
+        _updateStatus.State is UpdateState.UpdateAvailable or UpdateState.Downloading or UpdateState.Verifying or UpdateState.Installing
+            ? _updateStatus.AvailableRelease?.Version
+            : null;
 
     public string TrayTooltip => IsConnected
         ? $"RK84 Lighting · {(LightingEnabled ? $"{Brightness * 20}%" : "Off")}{(EnableWindowsSync ? " · Win Sync" : "")}"
@@ -84,12 +98,19 @@ public sealed class Rk84BackgroundEngine : IDisposable
     public event Action<bool>? HotkeysEnabledChanged;
     public event Action<bool>? KeyBlockerHotkeyChanged;
     public event Action<EngineSnapshot>? SnapshotUpdated;
+    public event Action<ReleaseInfo>? UpdateAvailableNotificationRequested;
     public event Action? ShutdownRequested;
 
-    public Rk84BackgroundEngine(Action<Action> postToOwnerThread, string? customStatePath = null)
+    public Rk84BackgroundEngine(
+        Action<Action> postToOwnerThread,
+        string? customStatePath = null,
+        INetworkConnectivityChecker? connectivityChecker = null,
+        GitHubUpdateService? updateService = null)
     {
         _postToOwnerThread = postToOwnerThread;
         _store = new AppStateStore(customStatePath);
+        _networkConnectivity = connectivityChecker ?? new WindowsNetworkConnectivityChecker();
+        _updateService = updateService ?? new GitHubUpdateService(connectivity: _networkConnectivity);
 
         _transientHeartbeatTimer = new Timer(_ => PostSafe(SendTransientHeartbeat), null, Timeout.Infinite, Timeout.Infinite);
         _lockKeyTimer = new Timer(_ => PostSafe(PollLockKeys), null, Timeout.Infinite, Timeout.Infinite);
@@ -97,9 +118,18 @@ public sealed class Rk84BackgroundEngine : IDisposable
         _diskSaveDebounceTimer = new Timer(_ => PostSafe(FlushDiskSave), null, Timeout.Infinite, Timeout.Infinite);
         _usbDebounceTimer = new Timer(_ => PostSafe(() => RefreshDevices(autoApplyOnFind: true)), null, Timeout.Infinite, Timeout.Infinite);
         _idleTrimTimer = new Timer(_ => PostSafe(TrimIfBackgroundIdle), null, Timeout.Infinite, Timeout.Infinite);
+        _updateCheckTimer = new Timer(_ => PostSafe(CheckForUpdatesIfDue), null, Timeout.Infinite, Timeout.Infinite);
+        _deferredUpdateCheckTimer = new Timer(_ => PostSafe(CheckForUpdatesIfDue), null, Timeout.Infinite, Timeout.Infinite);
 
         _document = _store.Load();
         _windowsSnapshot = DynamicLightingMapper.ReadCurrentSnapshot();
+        _updateStatus = new UpdateStatusSnapshot
+        {
+            CurrentVersion = _updateService.CurrentVersion,
+            State = UpdateState.Idle,
+            LastCheckedUtc = _document.Updates.LastCheckedUtc,
+            InstallMode = UpdateApplier.DetectInstallMode()
+        };
 
         ApplyKeyBlockerFromDocument();
 
@@ -107,6 +137,7 @@ public sealed class Rk84BackgroundEngine : IDisposable
         _windowsWatcher.SessionLockedChanged += (_, locked) => PostSafe(() => HandleSessionLock(locked));
         _windowsWatcher.SystemSuspendedChanged += (_, sleeping) => PostSafe(() => HandleSystemSleep(sleeping));
         _energySaverMonitor.EnergySaverChanged += active => PostSafe(() => HandleEnergySaverChanged(active));
+        _networkConnectivity.NetworkRestored += () => PostSafe(() => ScheduleDeferredUpdateCheck(3000));
     }
 
     public void Start()
@@ -125,6 +156,10 @@ public sealed class Rk84BackgroundEngine : IDisposable
 
         // Trim initial startup allocations once initialization settles
         _idleTrimTimer.Change(1800, Timeout.Infinite);
+
+        // Clean up any leftover temp update files in background and arm coarse periodic update check
+        _ = Task.Run(UpdateApplier.CleanupTempUpdateArtifacts);
+        _updateCheckTimer.Change(TimeSpan.FromSeconds(20), TimeSpan.FromHours(6));
     }
 
     public void SetUiClientAttached(bool attached)
@@ -165,7 +200,8 @@ public sealed class Rk84BackgroundEngine : IDisposable
             IsScrollLockActive = _lastScrollState,
             HasUnsavedPerKeyChanges = _hasUnsavedPerKeyChanges,
             LiveDeckColors = liveDeck,
-            DiagnosticLogs = new List<string>(_diagnosticLogs)
+            DiagnosticLogs = new List<string>(_diagnosticLogs),
+            UpdateStatus = _updateStatus.Clone()
         };
     }
 
@@ -225,6 +261,27 @@ public sealed class Rk84BackgroundEngine : IDisposable
 
             case IpcCommandType.SwitchToManualMode:
                 SwitchToManualMode();
+                break;
+
+            case IpcCommandType.CheckForUpdatesNow:
+                StartUpdateCheck(isManual: true);
+                break;
+
+            case IpcCommandType.DownloadAndInstallUpdate:
+                StartDownloadAndInstallUpdate();
+                break;
+
+            case IpcCommandType.CancelUpdateDownload:
+                CancelUpdateDownload();
+                break;
+
+            case IpcCommandType.SkipUpdateVersion:
+                SkipAvailableUpdateVersion();
+                break;
+
+            case IpcCommandType.DismissUpdateBanner:
+                _updateStatus.IsBannerDismissed = true;
+                PushSnapshot();
                 break;
 
             case IpcCommandType.ShutdownService:
@@ -445,6 +502,8 @@ public sealed class Rk84BackgroundEngine : IDisposable
         var prevKeyBlockerFeature = _document.KeyBlocker.FeatureEnabled;
         var prevKeyBlockerLocked = _document.KeyBlocker.IsLocked;
         var prevTheme = _document.Preferences.Theme;
+        var prevAutoUpdate = _document.Updates.AutoCheckEnabled;
+        var prevUpdateDays = _document.Updates.GetClampedIntervalDays();
 
         _document.WindowsSync = incoming.WindowsSync ?? _document.WindowsSync;
         _document.WindowsSync.UseFlashSafeTransientSync = true;
@@ -455,6 +514,11 @@ public sealed class Rk84BackgroundEngine : IDisposable
         _document.Hotkeys = incoming.Hotkeys ?? _document.Hotkeys;
         _document.KeyBlocker = incoming.KeyBlocker ?? _document.KeyBlocker;
         _document.Preferences = incoming.Preferences ?? _document.Preferences;
+        if (incoming.Updates is not null)
+        {
+            _document.Updates.AutoCheckEnabled = incoming.Updates.AutoCheckEnabled;
+            _document.Updates.CheckIntervalDays = incoming.Updates.GetClampedIntervalDays();
+        }
         if (incoming.Profiles is { Count: > 0 })
             _document.Profiles = incoming.Profiles;
 
@@ -531,6 +595,12 @@ public sealed class Rk84BackgroundEngine : IDisposable
         UpdateTimerStates();
         UpdateAutomationBanner();
         NotifyTrayAndUi();
+
+        if (_document.Updates.AutoCheckEnabled &&
+            (!prevAutoUpdate || _document.Updates.GetClampedIntervalDays() < prevUpdateDays))
+        {
+            ScheduleDeferredUpdateCheck(3000);
+        }
     }
 
     private void ApplyProfileById(string profileId)
@@ -757,6 +827,9 @@ public sealed class Rk84BackgroundEngine : IDisposable
 
     private void HandleSystemSleep(bool sleeping)
     {
+        if (!sleeping)
+            ScheduleDeferredUpdateCheck(10_000);
+
         if (!_document.WindowsSync.TurnOffOnSleep) return;
         _isSuspended = sleeping;
 
@@ -1215,10 +1288,333 @@ public sealed class Rk84BackgroundEngine : IDisposable
         _diskSaveDebounceTimer.Dispose();
         _usbDebounceTimer.Dispose();
         _idleTrimTimer.Dispose();
+        _updateCheckTimer.Dispose();
+        _deferredUpdateCheckTimer.Dispose();
+
+        try { _updateCheckCts?.Cancel(); } catch { }
+        try { _updateCheckCts?.Dispose(); } catch { }
+        try { _updateDownloadCts?.Cancel(); } catch { }
+        try { _updateDownloadCts?.Dispose(); } catch { }
 
         FlushDiskSave();
+        _updateService.Dispose();
+        _networkConnectivity.Dispose();
         _keyBlocker.Dispose();
         _energySaverMonitor.Dispose();
         _windowsWatcher.Dispose();
+    }
+
+    // --- Background GitHub Release Updates ---
+
+    private void ScheduleDeferredUpdateCheck(int delayMs)
+    {
+        if (_disposed || !_document.Updates.AutoCheckEnabled) return;
+        _deferredUpdateCheckTimer.Change(delayMs, Timeout.Infinite);
+    }
+
+    private void CheckForUpdatesIfDue()
+    {
+        if (_disposed || _isUpdateCheckRunning || _isUpdateDownloadRunning)
+            return;
+
+        if (!GitHubUpdateService.IsCheckDue(_document.Updates, DateTime.UtcNow))
+            return;
+
+        StartUpdateCheck(isManual: false);
+    }
+
+    private void StartUpdateCheck(bool isManual)
+    {
+        if (_disposed || _isUpdateCheckRunning || _isUpdateDownloadRunning)
+            return;
+
+        _isUpdateCheckRunning = true;
+        _updateCheckCts?.Dispose();
+        _updateCheckCts = new CancellationTokenSource();
+        var ct = _updateCheckCts.Token;
+
+        var optionsCopy = new UpdateOptions
+        {
+            AutoCheckEnabled = _document.Updates.AutoCheckEnabled,
+            CheckIntervalDays = _document.Updates.GetClampedIntervalDays(),
+            LastCheckedUtc = _document.Updates.LastCheckedUtc,
+            LastETag = _document.Updates.LastETag,
+            SkippedVersion = _document.Updates.SkippedVersion,
+            LastNotifiedVersion = _document.Updates.LastNotifiedVersion
+        };
+
+        if (isManual)
+        {
+            _updateStatus.State = UpdateState.Checking;
+            _updateStatus.StatusMessage = "Checking GitHub Releases…";
+            _updateStatus.ErrorMessage = string.Empty;
+            PushSnapshot();
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var result = await _updateService.CheckForUpdateAsync(optionsCopy, isManual, ct).ConfigureAwait(false);
+                PostSafe(() => HandleUpdateCheckCompleted(result, isManual));
+            }
+            catch (OperationCanceledException)
+            {
+                PostSafe(() => { _isUpdateCheckRunning = false; });
+            }
+            catch (Exception ex)
+            {
+                PostSafe(() =>
+                {
+                    _isUpdateCheckRunning = false;
+                    Log($"Update check error: {ex.Message}");
+                    if (isManual)
+                    {
+                        _updateStatus.State = UpdateState.Error;
+                        _updateStatus.StatusMessage = "Couldn't check for updates right now.";
+                        _updateStatus.ErrorMessage = _updateStatus.StatusMessage;
+                        PushSnapshot();
+                    }
+                });
+            }
+        }, ct);
+    }
+
+    private void HandleUpdateCheckCompleted(UpdateCheckResult result, bool isManual)
+    {
+        _isUpdateCheckRunning = false;
+        if (_disposed) return;
+
+        switch (result.Outcome)
+        {
+            case UpdateCheckOutcome.Offline:
+                // Never error and never advance LastCheckedUtc when offline so background check retries when online
+                if (isManual)
+                {
+                    _updateStatus.State = UpdateState.Offline;
+                    _updateStatus.StatusMessage = result.Message;
+                    _updateStatus.ErrorMessage = string.Empty;
+                    PushSnapshot();
+                }
+                else
+                {
+                    Log("Skipped background update check (offline)");
+                }
+                break;
+
+            case UpdateCheckOutcome.NotModified:
+                _document.Updates.LastCheckedUtc = DateTime.UtcNow;
+                _updateStatus.LastCheckedUtc = _document.Updates.LastCheckedUtc;
+                if (_updateStatus.AvailableRelease is not null &&
+                    SemVerComparer.IsNewerStableRelease(_updateService.CurrentVersion, _updateStatus.AvailableRelease.TagName))
+                {
+                    _updateStatus.State = UpdateState.UpdateAvailable;
+                    _updateStatus.StatusMessage = $"Update v{_updateStatus.AvailableRelease.Version} available";
+                }
+                else
+                {
+                    _updateStatus.State = UpdateState.UpToDate;
+                    _updateStatus.StatusMessage = $"You're up to date (v{_updateService.CurrentVersion}).";
+                }
+                _updateStatus.ErrorMessage = string.Empty;
+                ScheduleDiskSave();
+                if (isManual || _hasUiClient)
+                    PushSnapshot();
+                break;
+
+            case UpdateCheckOutcome.UpToDate:
+                _document.Updates.LastCheckedUtc = DateTime.UtcNow;
+                if (!string.IsNullOrWhiteSpace(result.ETag))
+                    _document.Updates.LastETag = result.ETag;
+                _updateStatus.LastCheckedUtc = _document.Updates.LastCheckedUtc;
+                _updateStatus.State = UpdateState.UpToDate;
+                _updateStatus.AvailableRelease = null;
+                _updateStatus.StatusMessage = result.Message;
+                _updateStatus.ErrorMessage = string.Empty;
+                _updateStatus.IsBannerDismissed = false;
+                ScheduleDiskSave();
+                Log($"Update check: {result.Message}");
+                NotifyTrayAndUi();
+                break;
+
+            case UpdateCheckOutcome.UpdateAvailable when result.Release is not null:
+                _document.Updates.LastCheckedUtc = DateTime.UtcNow;
+                if (!string.IsNullOrWhiteSpace(result.ETag))
+                    _document.Updates.LastETag = result.ETag;
+                _updateStatus.LastCheckedUtc = _document.Updates.LastCheckedUtc;
+                _updateStatus.AvailableRelease = result.Release;
+                _updateStatus.ErrorMessage = string.Empty;
+
+                var isSkipped = !isManual &&
+                    string.Equals(_document.Updates.SkippedVersion, result.Release.Version, StringComparison.OrdinalIgnoreCase);
+
+                if (isSkipped)
+                {
+                    _updateStatus.State = UpdateState.Idle;
+                    _updateStatus.StatusMessage = $"v{result.Release.Version} skipped";
+                    _updateStatus.IsBannerDismissed = true;
+                }
+                else
+                {
+                    _updateStatus.State = UpdateState.UpdateAvailable;
+                    _updateStatus.StatusMessage = $"Update v{result.Release.Version} available";
+                    _updateStatus.IsBannerDismissed = false;
+
+                    if (isManual)
+                        _document.Updates.SkippedVersion = null;
+
+                    if (!isManual &&
+                        !string.Equals(_document.Updates.LastNotifiedVersion, result.Release.Version, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _document.Updates.LastNotifiedVersion = result.Release.Version;
+                        UpdateAvailableNotificationRequested?.Invoke(result.Release.Clone());
+                    }
+                }
+
+                ScheduleDiskSave();
+                Log($"Update available: v{result.Release.Version}");
+                NotifyTrayAndUi();
+                break;
+
+            case UpdateCheckOutcome.Error:
+                Log($"Update check failed: {result.Message}");
+                if (isManual)
+                {
+                    _updateStatus.State = UpdateState.Error;
+                    _updateStatus.StatusMessage = result.Message;
+                    _updateStatus.ErrorMessage = result.Message;
+                    PushSnapshot();
+                }
+                break;
+        }
+    }
+
+    private void StartDownloadAndInstallUpdate()
+    {
+        if (_disposed || _isUpdateDownloadRunning)
+            return;
+
+        var release = _updateStatus.AvailableRelease?.Clone();
+        if (release is null)
+            return;
+
+        _isUpdateDownloadRunning = true;
+        _updateDownloadCts?.Dispose();
+        _updateDownloadCts = new CancellationTokenSource();
+        var ct = _updateDownloadCts.Token;
+        var mode = _updateStatus.InstallMode;
+
+        _updateStatus.State = UpdateState.Downloading;
+        _updateStatus.DownloadProgressPercent = 0;
+        _updateStatus.BytesDownloaded = 0;
+        _updateStatus.TotalBytes = release.SelectAsset(mode).SizeBytes;
+        _updateStatus.BytesPerSecond = 0;
+        _updateStatus.StatusMessage = $"Downloading RK84 Lighting v{release.Version}…";
+        _updateStatus.ErrorMessage = string.Empty;
+        PushSnapshot();
+
+        var progress = new Progress<UpdateDownloadProgress>(p => PostSafe(() =>
+        {
+            if (!_isUpdateDownloadRunning || _disposed) return;
+            _updateStatus.State = UpdateState.Downloading;
+            _updateStatus.BytesDownloaded = p.BytesDownloaded;
+            _updateStatus.TotalBytes = p.TotalBytes;
+            _updateStatus.DownloadProgressPercent = p.Percent;
+            _updateStatus.BytesPerSecond = p.BytesPerSecond;
+            PushSnapshot();
+        }));
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var verifiedPath = await _updateService.DownloadAndVerifyUpdateAsync(
+                    release,
+                    mode,
+                    progress,
+                    onVerifying: () => PostSafe(() =>
+                    {
+                        if (!_isUpdateDownloadRunning || _disposed) return;
+                        _updateStatus.State = UpdateState.Verifying;
+                        _updateStatus.DownloadProgressPercent = 100;
+                        _updateStatus.StatusMessage = "Verifying SHA-256 checksum…";
+                        PushSnapshot();
+                    }),
+                    ct).ConfigureAwait(false);
+
+                PostSafe(() =>
+                {
+                    if (_disposed) return;
+                    _updateStatus.State = UpdateState.Installing;
+                    _updateStatus.StatusMessage = "Launching updater…";
+                    PushSnapshot();
+
+                    try
+                    {
+                        FlushDiskSave();
+                        UpdateApplier.LaunchUpdateHandoff(verifiedPath, mode, Environment.ProcessId);
+                        Log($"Launched updater for v{release.Version} ({mode})");
+                        _isUpdateDownloadRunning = false;
+                        ShutdownRequested?.Invoke();
+                    }
+                    catch (Exception launchEx)
+                    {
+                        _isUpdateDownloadRunning = false;
+                        _updateStatus.State = UpdateState.UpdateAvailable;
+                        _updateStatus.StatusMessage = $"Update v{release.Version} available";
+                        _updateStatus.ErrorMessage = $"Failed to launch installer: {launchEx.Message}";
+                        Log($"Updater launch failed: {launchEx.Message}");
+                        PushSnapshot();
+                    }
+                });
+            }
+            catch (OperationCanceledException)
+            {
+                PostSafe(() =>
+                {
+                    _isUpdateDownloadRunning = false;
+                    _updateStatus.State = UpdateState.UpdateAvailable;
+                    _updateStatus.DownloadProgressPercent = 0;
+                    _updateStatus.BytesDownloaded = 0;
+                    _updateStatus.StatusMessage = $"Update v{release.Version} available";
+                    _updateStatus.ErrorMessage = "Download canceled.";
+                    PushSnapshot();
+                });
+            }
+            catch (Exception ex)
+            {
+                PostSafe(() =>
+                {
+                    _isUpdateDownloadRunning = false;
+                    _updateStatus.State = UpdateState.UpdateAvailable;
+                    _updateStatus.DownloadProgressPercent = 0;
+                    _updateStatus.BytesDownloaded = 0;
+                    _updateStatus.StatusMessage = $"Update v{release.Version} available";
+                    _updateStatus.ErrorMessage = ex.Message;
+                    Log($"Update download failed: {ex.Message}");
+                    PushSnapshot();
+                });
+            }
+        }, ct);
+    }
+
+    private void CancelUpdateDownload()
+    {
+        if (!_isUpdateDownloadRunning) return;
+        try { _updateDownloadCts?.Cancel(); } catch { }
+    }
+
+    private void SkipAvailableUpdateVersion()
+    {
+        var ver = _updateStatus.AvailableRelease?.Version;
+        if (string.IsNullOrWhiteSpace(ver)) return;
+
+        _document.Updates.SkippedVersion = ver;
+        _updateStatus.State = UpdateState.Idle;
+        _updateStatus.StatusMessage = $"v{ver} skipped";
+        _updateStatus.IsBannerDismissed = true;
+        _updateStatus.ErrorMessage = string.Empty;
+        ScheduleDiskSave();
+        NotifyTrayAndUi();
     }
 }

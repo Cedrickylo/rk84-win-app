@@ -36,6 +36,8 @@ public partial class MainWindow : FluentWindow
     private AppBackdropPreference _attachedBackdrop = AppBackdropPreference.None;
     private long _backdropTransitionVersion;
     private bool _isEnergySaverActive;
+    private UpdateDialog? _updateDialog;
+    private bool _pendingOpenUpdateDialog;
 
     private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
     {
@@ -57,6 +59,8 @@ public partial class MainWindow : FluentWindow
         SyncTouchFeedbackSettings();
 
         _viewModel.NavigateRequested += NavigateToSection;
+        _viewModel.OpenUpdateDialogRequested += OpenUpdateDialog;
+        _viewModel.UpdateSnapshotReady += OnUpdateSnapshotReady;
 
         // Reclaim temporary startup XAML/BAML buffers cleanly shortly after initial open
         _postOpenGcTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
@@ -154,6 +158,7 @@ public partial class MainWindow : FluentWindow
     {
         _currentIsDark = isDark;
         var hwnd = new WindowInteropHelper(this).Handle;
+        _updateDialog?.ApplyNativeAppearance(isDark, backdrop);
 
         // High Contrast mode: cancel any transition immediately, clear custom brushes, and detach backdrop
         if (SystemParameters.HighContrast)
@@ -349,12 +354,64 @@ public partial class MainWindow : FluentWindow
         NativeWindowHelper.BringToForeground(hwnd);
     }
 
+    public void RequestOpenUpdateDialogWhenReady()
+    {
+        if (_viewModel.HasAvailableUpdate)
+        {
+            _pendingOpenUpdateDialog = false;
+            OpenUpdateDialog();
+            return;
+        }
+
+        _pendingOpenUpdateDialog = true;
+    }
+
+    private void OnUpdateSnapshotReady()
+    {
+        if (!_pendingOpenUpdateDialog) return;
+        _pendingOpenUpdateDialog = false;
+
+        if (_viewModel.HasAvailableUpdate)
+            OpenUpdateDialog();
+        else
+            NavigateToSection("Settings");
+    }
+
+    public void OpenUpdateDialog()
+    {
+        if (!_viewModel.HasAvailableUpdate) return;
+
+        if (_updateDialog is not null)
+        {
+            if (_updateDialog.WindowState == WindowState.Minimized)
+                _updateDialog.WindowState = WindowState.Normal;
+            _updateDialog.Activate();
+            return;
+        }
+
+        var dialog = new UpdateDialog(_viewModel, _currentIsDark, _targetBackdrop)
+        {
+            Owner = this
+        };
+        dialog.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_updateDialog, dialog))
+                _updateDialog = null;
+        };
+        _updateDialog = dialog;
+        dialog.ShowDialog();
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         _postOpenGcTimer.Stop();
         _backdropRevealTimer?.Stop();
         SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
         _viewModel.NavigateRequested -= NavigateToSection;
+        _viewModel.OpenUpdateDialogRequested -= OpenUpdateDialog;
+        _viewModel.UpdateSnapshotReady -= OnUpdateSnapshotReady;
+        try { _updateDialog?.Close(); } catch { }
+        _updateDialog = null;
 
         if (_hwndSource is not null)
         {

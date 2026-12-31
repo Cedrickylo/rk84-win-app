@@ -148,10 +148,22 @@
                                  ItemContainerStyle="{StaticResource Win11NavItemStyle}"
                                  SelectionChanged="FooterNavList_SelectionChanged">
                             <ListBoxItem Tag="Settings">
-                                <StackPanel Orientation="Horizontal">
-                                    <ui:SymbolIcon Symbol="Settings20" FontSize="16" Width="20" Margin="0,0,12,0" Opacity="0.88" />
-                                    <TextBlock Text="Settings" VerticalAlignment="Center" FontSize="13.5" />
-                                </StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ui:SymbolIcon Grid.Column="0" Symbol="Settings20" FontSize="16" Width="20" Margin="0,0,12,0" Opacity="0.88" />
+                                    <TextBlock Grid.Column="1" Text="Settings" VerticalAlignment="Center" FontSize="13.5" />
+                                    <Ellipse Grid.Column="2"
+                                             Width="7"
+                                             Height="7"
+                                             VerticalAlignment="Center"
+                                             ToolTip="Update available"
+                                             Visibility="{Binding HasAvailableUpdate, Converter={StaticResource BoolToVis}}"
+                                             Fill="{DynamicResource SystemAccentColorSecondaryBrush}" />
+                                </Grid>
                             </ListBoxItem>
                         </ListBox>
                     </StackPanel>
@@ -222,23 +234,88 @@
                 </Border>
             </Grid>
 
-            <!-- Native Touch / Precision Touchpad / Smooth Mouse Scrolling Content Host -->
-            <ScrollViewer x:Name="MainScrollViewer"
-                          Grid.Column="1"
-                          VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Disabled"
-                          PanningMode="VerticalOnly"
-                          controls:SmoothScrollBehavior.IsEnabled="True"
-                          Padding="28,12,32,32">
-                <ContentControl x:Name="PageHost"
-                                MaxWidth="940"
-                                HorizontalContentAlignment="Stretch"
-                                VerticalContentAlignment="Top">
-                    <ContentControl.RenderTransform>
-                        <TranslateTransform x:Name="PageSlideTransform" Y="0" />
-                    </ContentControl.RenderTransform>
-                </ContentControl>
-            </ScrollViewer>
+            <!-- Content Column: Optional Top Update Banner + Smooth Scrolling Page Host -->
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Dismissible Windows 11 Fluent Update Available Banner -->
+                <Border Grid.Row="0"
+                        Margin="28,10,32,4"
+                        Padding="14,10"
+                        CornerRadius="8"
+                        MaxWidth="940"
+                        HorizontalAlignment="Stretch"
+                        Visibility="{Binding ShowUpdateBanner, Converter={StaticResource BoolToVis}}"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource SystemAccentColorSecondaryBrush}"
+                        BorderThickness="1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <ui:SymbolIcon Grid.Column="0"
+                                       Symbol="ArrowDownload20"
+                                       FontSize="18"
+                                       Margin="0,0,12,0"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource SystemAccentColorSecondaryBrush}" />
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock Text="{Binding UpdateBannerTitle}"
+                                       FontSize="13.5"
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="View the release notes or download to update automatically."
+                                       FontSize="12"
+                                       Opacity="0.68"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ui:Button Content="Release notes"
+                                       Padding="10,5"
+                                       FontSize="12.5"
+                                       Margin="0,0,8,0"
+                                       Command="{Binding OpenUpdateDialogCommand}" />
+                            <ui:Button Content="Download &amp; Update"
+                                       Appearance="Primary"
+                                       Padding="12,5"
+                                       FontSize="12.5"
+                                       Margin="0,0,6,0"
+                                       Command="{Binding OpenUpdateAndDownloadCommand}" />
+                            <ui:Button Icon="{ui:SymbolIcon Dismiss16}"
+                                       Appearance="Transparent"
+                                       Padding="6"
+                                       ToolTip="Dismiss"
+                                       Command="{Binding DismissUpdateBannerCommand}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Native Touch / Precision Touchpad / Smooth Mouse Scrolling Content Host -->
+                <ScrollViewer x:Name="MainScrollViewer"
+                              Grid.Row="1"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              PanningMode="VerticalOnly"
+                              controls:SmoothScrollBehavior.IsEnabled="True"
+                              Padding="28,12,32,32">
+                    <ContentControl x:Name="PageHost"
+                                    MaxWidth="940"
+                                    HorizontalContentAlignment="Stretch"
+                                    VerticalContentAlignment="Top">
+                        <ContentControl.RenderTransform>
+                            <TranslateTransform x:Name="PageSlideTransform" Y="0" />
+                        </ContentControl.RenderTransform>
+                    </ContentControl>
+                </ScrollViewer>
+            </Grid>
         </Grid>
     </Grid>
 </ui:FluentWindow>

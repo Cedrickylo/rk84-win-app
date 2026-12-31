@@ -46,6 +46,24 @@ public static class ProcessLauncher
         return false;
     }
 
+    public static bool TrySignalUiShowUpdate()
+    {
+        try
+        {
+            if (EventWaitHandle.TryOpenExisting(IpcConstants.UiShowUpdateEventName, out var evt))
+            {
+                using (evt)
+                {
+                    evt.Set();
+                    return true;
+                }
+            }
+        }
+        catch { }
+
+        return false;
+    }
+
     public static void SignalUiShutdown()
     {
         try
@@ -90,10 +108,17 @@ public static class ProcessLauncher
         }
     }
 
-    public static void OpenOrActivateUi()
+    public static void OpenOrActivateUi(bool showUpdate = false)
     {
-        if (TrySignalUiActivate())
+        if (showUpdate)
+        {
+            if (TrySignalUiShowUpdate())
+                return;
+        }
+        else if (TrySignalUiActivate())
+        {
             return;
+        }
 
         var exePath = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(exePath)) return;
@@ -103,7 +128,7 @@ public static class ProcessLauncher
             Process.Start(new ProcessStartInfo
             {
                 FileName = exePath,
-                Arguments = "--ui",
+                Arguments = showUpdate ? "--ui --show-update" : "--ui",
                 UseShellExecute = false
             });
         }

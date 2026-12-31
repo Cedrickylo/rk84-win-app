@@ -35,6 +35,7 @@
 - **Native Win32 Dark/Light System Tray:** Genuine Windows 11 dark-mode right-click menu anchored directly to the tray icon with native cascading submenus and dynamic connected/disconnected icon badges.
 - **Live Home Dashboard:** Real-time 84-key deck preview reflecting your current mode, brightness, Caps/Scroll Lock indicators, and Key Blocker status.
 - **Ultra-Lightweight Footprint:** ~4 MB installer, ~6.8 MB single-file installed footprint, ~6–11 MB tray RAM, and automatic **Windows 11 EcoQoS (Efficiency Mode)** standby with zero timer wakeups whenever the keyboard is unplugged.
+- **Built-In Background Auto-Updater:** Quietly checks stable GitHub Releases on your chosen schedule (or manually in **Settings → App updates**, or turned off entirely), skips cleanly when offline, displays formatted release notes with native Windows 11 notifications, and auto-updates with SHA-256 verification and zero UAC prompts.
 
 ### Full RK84 Hardware Control
 - **21 Built-In Hardware Effects:** Steady, Breathing, Custom Per-Key, Neon Stream, Sine Wave, Neon Cycle, Ambilight, Streamer, Stars Twinkle, Rainbow Roulette, Ripples Shining, and more—with 5-level brightness, 5-level speed, color picker, rainbow toggle, and onboard sleep timeout.

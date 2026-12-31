@@ -74,6 +74,78 @@
             <ui:ToggleSwitch IsChecked="{Binding MinimizeToTrayOnClose}" />
         </ui:CardControl>
 
+        <!-- App Updates -->
+        <TextBlock Text="App updates" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
+
+        <ui:CardControl Margin="0,0,0,4" Icon="{ui:SymbolIcon ArrowSync20}">
+            <ui:CardControl.Header>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="{Binding CurrentAppVersionTitle}" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding UpdateStatusSubtitle}" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <ui:Button Content="View &amp; update"
+                           Appearance="Primary"
+                           Icon="{ui:SymbolIcon ArrowDownload20}"
+                           Margin="0,0,8,0"
+                           Visibility="{Binding HasAvailableUpdate, Converter={StaticResource BoolToVis}}"
+                           Command="{Binding OpenUpdateDialogCommand}" />
+                <ui:Button Content="{Binding CheckNowButtonText}"
+                           Icon="{ui:SymbolIcon ArrowClockwise20}"
+                           IsEnabled="{Binding CanCheckForUpdates}"
+                           Command="{Binding CheckForUpdatesCommand}" />
+            </StackPanel>
+        </ui:CardControl>
+
+        <ui:CardControl Margin="0,0,0,4" Icon="{ui:SymbolIcon Clock20}">
+            <ui:CardControl.Header>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="Check for updates automatically" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="Check GitHub Releases in the background when online; skips silently when offline" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ui:ToggleSwitch IsChecked="{Binding AutoCheckUpdatesEnabled}" />
+        </ui:CardControl>
+
+        <ui:CardControl Margin="0,0,0,16"
+                        Icon="{ui:SymbolIcon Calendar20}"
+                        IsEnabled="{Binding AutoCheckUpdatesEnabled}">
+            <ui:CardControl.Header>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="Check frequency" FontSize="14" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="Choose how many days between automatic background checks, or enter a custom value" FontSize="12" Opacity="0.68" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <ComboBox Width="156" SelectedIndex="{Binding UpdateIntervalPresetIndex}">
+                    <ComboBoxItem Content="Every day" />
+                    <ComboBoxItem Content="Every 3 days" />
+                    <ComboBoxItem Content="Every 7 days" />
+                    <ComboBoxItem Content="Every 14 days" />
+                    <ComboBoxItem Content="Every 30 days" />
+                    <ComboBoxItem Content="Custom…" />
+                </ComboBox>
+                <StackPanel Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Margin="8,0,0,0"
+                            Visibility="{Binding IsCustomUpdateInterval, Converter={StaticResource BoolToVis}}">
+                    <ui:NumberBox Width="92"
+                                  Minimum="1"
+                                  Maximum="365"
+                                  MaxDecimalPlaces="0"
+                                  SpinButtonPlacementMode="Compact"
+                                  ClearButtonEnabled="False"
+                                  Value="{Binding CustomUpdateIntervalDays, Mode=TwoWay}" />
+                    <TextBlock Text="days"
+                               FontSize="12.5"
+                               Opacity="0.72"
+                               VerticalAlignment="Center"
+                               Margin="6,0,0,0" />
+                </StackPanel>
+            </StackPanel>
+        </ui:CardControl>
+
         <!-- HID Diagnostics Expander -->
         <ui:CardExpander IsExpanded="False" Icon="{ui:SymbolIcon UsbPlug20}">
             <ui:CardExpander.Header>

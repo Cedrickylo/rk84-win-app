@@ -28,6 +28,7 @@ public sealed class NativeTrayService : IDisposable
     private const int WM_APP_INVOKE = WM_APP + 1;
     private const int NIN_SELECT = WM_USER + 0;
     private const int NIN_KEYSELECT = WM_USER + 1;
+    private const int NIN_BALLOONUSERCLICK = WM_USER + 5;
 
     private const int DBT_DEVICEARRIVAL = 0x8000;
     private const int DBT_DEVICEREMOVECOMPLETE = 0x8004;
@@ -40,7 +41,11 @@ public sealed class NativeTrayService : IDisposable
     private const uint NIF_MESSAGE = 0x00000001;
     private const uint NIF_ICON = 0x00000002;
     private const uint NIF_TIP = 0x00000004;
+    private const uint NIF_INFO = 0x00000010;
     private const uint NIF_SHOWTIP = 0x00000080;
+
+    private const uint NIIF_USER = 0x00000004;
+    private const uint NIIF_LARGE_ICON = 0x00000020;
 
     private const uint NIM_ADD = 0x00000000;
     private const uint NIM_MODIFY = 0x00000001;
@@ -70,6 +75,7 @@ public sealed class NativeTrayService : IDisposable
     private const int CMD_TOGGLE_LIGHT = 1002;
     private const int CMD_TOGGLE_SYNC = 1003;
     private const int CMD_TOGGLE_KEYBLOCK = 1004;
+    private const int CMD_OPEN_UPDATE = 1005;
     private const int CMD_BRIGHT_BASE = 1100; // 1100..1105
     private const int CMD_EXIT = 1099;
 
@@ -290,9 +296,10 @@ public sealed class NativeTrayService : IDisposable
 
     public IntPtr HostHandle => _hwnd;
 
-    public Func<(bool IsConnected, string ModelName, bool LightingEnabled, bool WindowsSyncEnabled, int Brightness, bool KeyBlockerFeatureEnabled, bool KeyBlockerLocked)>? StateProvider { get; set; }
+    public Func<(bool IsConnected, string ModelName, bool LightingEnabled, bool WindowsSyncEnabled, int Brightness, bool KeyBlockerFeatureEnabled, bool KeyBlockerLocked, string? AvailableUpdateVersion)>? StateProvider { get; set; }
 
     public event Action? OpenRequested;
+    public event Action? OpenUpdateRequested;
     public event Action? ToggleLightingRequested;
     public event Action? ToggleWindowsSyncRequested;
     public event Action? ToggleKeyBlockerRequested;
@@ -394,6 +401,31 @@ public sealed class NativeTrayService : IDisposable
 
         var data = CreateNotifyIconData();
         data.uFlags = NIF_TIP | NIF_SHOWTIP | (iconChanged ? NIF_ICON : 0u);
+        Shell_NotifyIcon(NIM_MODIFY, ref data);
+    }
+
+    /// <summary>
+    /// Displays a native Windows 11 Notification Center toast via Shell_NotifyIcon (NIF_INFO)
+    /// with zero WinRT or extra package overhead in the headless service process.
+    /// </summary>
+    public void ShowUpdateNotification(string version, string summary)
+    {
+        if (_disposed || _hwnd == IntPtr.Zero || !_added) return;
+
+        var title = $"RK84 Lighting v{version} available";
+        if (title.Length > 63) title = title[..63];
+
+        var body = string.IsNullOrWhiteSpace(summary)
+            ? "Click to view release notes and update automatically."
+            : summary.Trim();
+        if (body.Length > 255) body = body[..252] + "...";
+
+        var data = CreateNotifyIconData();
+        data.uFlags = NIF_INFO;
+        data.szInfoTitle = title;
+        data.szInfo = body;
+        data.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
+        data.hBalloonIcon = _hIconConnected;
         Shell_NotifyIcon(NIM_MODIFY, ref data);
     }
 
@@ -566,6 +598,9 @@ public sealed class NativeTrayService : IDisposable
                 case NIN_KEYSELECT:
                     OpenRequested?.Invoke();
                     return IntPtr.Zero;
+                case NIN_BALLOONUSERCLICK:
+                    OpenUpdateRequested?.Invoke();
+                    return IntPtr.Zero;
                 case WM_RBUTTONUP:
                 case WM_CONTEXTMENU:
                     ShowNativeContextMenu();
@@ -591,8 +626,8 @@ public sealed class NativeTrayService : IDisposable
         }
         catch { }
 
-        var (isConnected, modelName, lightingOn, syncOn, brightness, keyBlockEnabled, keyBlockLocked) =
-            StateProvider?.Invoke() ?? (false, "RK84", true, false, 5, true, false);
+        var (isConnected, modelName, lightingOn, syncOn, brightness, keyBlockEnabled, keyBlockLocked, availableUpdateVersion) =
+            StateProvider?.Invoke() ?? (false, "RK84", true, false, 5, true, false, null);
 
         var hMenu = CreatePopupMenu();
         var hBrightnessSub = CreatePopupMenu();
@@ -620,6 +655,8 @@ public sealed class NativeTrayService : IDisposable
 
             AppendMenu(hMenu, MF_STRING, CMD_OPEN, "Open RK84 Lighting");
             SetMenuDefaultItem(hMenu, CMD_OPEN, 0);
+            if (!string.IsNullOrWhiteSpace(availableUpdateVersion))
+                AppendMenu(hMenu, MF_STRING, CMD_OPEN_UPDATE, $"Update available (v{availableUpdateVersion})…");
             AppendMenu(hMenu, MF_SEPARATOR, 0, null);
 
             var lightDisabledFlag = isConnected ? 0u : MF_GRAYED;
@@ -666,6 +703,8 @@ public sealed class NativeTrayService : IDisposable
 
             if (cmd == CMD_OPEN)
                 OpenRequested?.Invoke();
+            else if (cmd == CMD_OPEN_UPDATE)
+                OpenUpdateRequested?.Invoke();
             else if (cmd == CMD_TOGGLE_LIGHT && isConnected)
                 ToggleLightingRequested?.Invoke();
             else if (cmd == CMD_TOGGLE_SYNC && isConnected)

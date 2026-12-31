@@ -19,6 +19,7 @@ public static class Program
         var isService = HasArg(args, "--service");
         var isMinimized = HasArg(args, "--minimized");
         var isUi = HasArg(args, "--ui");
+        var showUpdate = HasArg(args, "--show-update");
 
         if (isService)
             return ServiceProcessHost.Run(args);
@@ -34,15 +35,22 @@ public static class Program
             ProcessLauncher.EnsureServiceRunning(waitReadyMs: 1500);
 
         // If a Settings UI process is already open, wake it without loading WPF in this short-lived launcher!
-        if (ProcessLauncher.TrySignalUiActivate())
+        if (showUpdate)
+        {
+            if (ProcessLauncher.TrySignalUiShowUpdate())
+                return 0;
+        }
+        else if (ProcessLauncher.TrySignalUiActivate())
+        {
             return 0;
+        }
 
         // Isolated static method call so JIT never loads PresentationFramework/WPF-UI when running --service
-        return RunWpfUiProcess();
+        return RunWpfUiProcess(showUpdate);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int RunWpfUiProcess()
+    private static int RunWpfUiProcess(bool showUpdate)
     {
         // Enable .NET 11 Multicore JIT profile caching inside %AppData%\RK84Lighting (cleaned on uninstall)
         try
@@ -65,7 +73,7 @@ public static class Program
         // Enable native Windows 10/11 WM_POINTER input stack before WPF initializes
         AppContext.SetSwitch("Switch.System.Windows.Input.Stylus.EnablePointerSupport", true);
 
-        var app = new App(prewarmedIpc);
+        var app = new App(prewarmedIpc, showUpdate);
         app.InitializeComponent();
         return app.Run();
     }

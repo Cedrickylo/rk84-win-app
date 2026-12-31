@@ -58,9 +58,10 @@
 ## Installation
 
 ### Recommended: Windows Installer (No Command Line Required)
-1. Download the latest **`RK84Lighting-Setup-*.exe`** from [**GitHub Releases**](https://github.com/Cedrickylo/rk84-win-app/releases/latest).
-2. Double-click the installer—it automatically matches Windows 11 Dark/Light mode and installs per-user into `%LocalAppData%\Programs\RK84Lighting` with **no UAC admin prompt**.
-3. If your PC doesn't already have the shared Microsoft `.NET 11 Desktop Runtime (x64)`, the installer downloads and installs it automatically.
+1. Download an installer from [**GitHub Releases**](https://github.com/Cedrickylo/rk84-win-app/releases/latest):
+   - **Online / Compact (`RK84Lighting-Setup-<version>.exe`, ~4 MB):** Downloads and installs Microsoft `.NET 11 Desktop Runtime (x64)` automatically if it isn't already installed.
+   - **Offline (`RK84Lighting-Setup-<version>-offline.exe`, ~60 MB):** Bundles the Microsoft `.NET 11 Desktop Runtime (x64)` prerequisite directly inside the installer so you can install completely offline with zero internet access.
+2. Double-click the installer—it automatically matches Windows 11 Dark/Light mode and installs per-user into `%LocalAppData%\Programs\RK84Lighting` with **no UAC admin prompt** (UAC is only requested if `.NET 11 Desktop Runtime` needs to be installed).
 
 ### Clean Zero-Residue Uninstall
 Uninstall anytime from **Windows Settings → Apps → Installed apps → RK84 Lighting → Uninstall**. The dark-mode uninstaller closes running instances and removes all shortcuts, startup/uninstall registry entries, `%AppData%\RK84Lighting`, and the installation folder—leaving **zero residue**.
@@ -108,19 +109,22 @@ dotnet test RK84Lighting.sln -c Release
 
 ### Build the Windows Installer
 ```powershell
-# Compact single-file installer (~4 MB installer, ~6.8 MB installed; auto-fetches .NET 11 Desktop Runtime if missing)
+# Compact online installer (~4 MB; auto-fetches .NET 11 Desktop Runtime if missing)
 .\scripts\build-installer.ps1
 
-# Optional: override version explicitly (defaults to <Version> in Directory.Build.props)
-.\scripts\build-installer.ps1 -Version 1.3.0
+# Offline installer (~60 MB; bundles .NET 11 Desktop Runtime prerequisite inside the installer)
+.\scripts\build-installer.ps1 -Offline
 
-# Optional: offline self-contained installer (bundles the .NET 11 runtime inside the installer)
-.\scripts\build-installer.ps1 -SelfContained
+# Build both online and offline installers together (used by GitHub Releases CI)
+.\scripts\build-installer.ps1 -All
+
+# Optional: override version explicitly (defaults to <Version> in Directory.Build.props)
+.\scripts\build-installer.ps1 -Version 1.3.0 -All
 ```
 
 ### Automated GitHub Releases
 GitHub Releases are automated via [`.github/workflows/release.yml`](.github/workflows/release.yml):
-- **Automatic on `v*` tag push:** Pushing a semantic version tag (e.g. `v1.3.0` or `v1.4.0-rc.1`) — directly to GitHub or mirrored via Bitbucket Pipelines — automatically stamps `<Version>` into `Directory.Build.props` in CI (without committing back to `main`), runs unit tests, compiles the Windows 11 installer (`RK84Lighting-Setup-<version>.exe`), packages a portable `.zip`, generates `SHA256SUMS.txt`, uses curated notes from `CHANGELOG.md` (or auto-generates them from Git commits via `scripts/generate-changelog.ps1` if no matching section exists), and publishes the GitHub Release.
+- **Automatic on `v*` tag push:** Pushing a semantic version tag (e.g. `v1.3.0` or `v1.4.0-rc.1`) — directly to GitHub or mirrored via Bitbucket Pipelines — automatically stamps `<Version>` into `Directory.Build.props` in CI (without committing back to `main`), runs unit tests, compiles both the compact online installer (`RK84Lighting-Setup-<version>.exe`) and the offline prerequisite-bundled installer (`RK84Lighting-Setup-<version>-offline.exe`), packages a portable `.zip`, generates `SHA256SUMS.txt`, uses curated notes from `CHANGELOG.md` (or auto-generates them from Git commits via `scripts/generate-changelog.ps1` if no matching section exists), and publishes the GitHub Release.
 - **Manual dispatch:** You can also trigger the **Release** workflow manually from the GitHub Actions tab with an optional tag, draft, or pre-release flag.
 
 ---

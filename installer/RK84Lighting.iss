@@ -8,6 +8,14 @@
 #define MyAppPublisher "RK84 Lighting"
 #define MyAppExeName "RK84Lighting.exe"
 #define PublishDir "..\publish\win-x64"
+#ifdef BundleDotNetRuntime
+  #ifndef PrereqInstallerPath
+    #error PrereqInstallerPath must be passed via /DPrereqInstallerPath=<path> when BundleDotNetRuntime is defined.
+  #endif
+  #define MyOutputBaseFilename "RK84Lighting-Setup-" + MyAppVersion + "-offline"
+#else
+  #define MyOutputBaseFilename "RK84Lighting-Setup-" + MyAppVersion
+#endif
 
 [Setup]
 AppId={{8D4F6A2E-9C1B-4E7A-A521-4C8B9E0D1F34}
@@ -22,7 +30,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-OutputBaseFilename=RK84Lighting-Setup-{#MyAppVersion}
+OutputBaseFilename={#MyOutputBaseFilename}
 SetupIconFile=..\src\RK84Lighting.App\Assets\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
@@ -43,6 +51,10 @@ Name: "autostart"; Description: "Start {#MyAppName} minimized when Windows start
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#ifdef BundleDotNetRuntime
+; Bundled .NET 11 Desktop Runtime (x64) for 100% offline installs; extracted only when missing
+Source: "{#PrereqInstallerPath}"; DestDir: "{tmp}"; DestName: "windowsdesktop-runtime-11-x64.exe"; Flags: deleteafterinstall nocompression; Check: not IsDotNet11DesktopInstalled
+#endif
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
@@ -60,12 +72,17 @@ Type: filesandordirs; Name: "{userappdata}\RK84Lighting"
 Type: filesandordirs; Name: "{app}"
 
 [Run]
+#ifdef BundleDotNetRuntime
+Filename: "{tmp}\windowsdesktop-runtime-11-x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing Microsoft .NET 11 Desktop Runtime (x64)..."; Flags: shellexec waituntilterminated; Check: not IsDotNet11DesktopInstalled
+#endif
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifnotsilent; Check: HasLaunchAfterUpdateParam
 
 [Code]
+#ifndef BundleDotNetRuntime
 var
   DownloadPage: TDownloadWizardPage;
+#endif
 
 function HasLaunchAfterUpdateParam: Boolean;
 var
@@ -99,6 +116,7 @@ begin
   end;
 end;
 
+#ifndef BundleDotNetRuntime
 procedure InitializeWizard;
 begin
   DownloadPage := CreateDownloadPage(
@@ -122,7 +140,8 @@ begin
       try
         DownloadPage.Download;
         InstallerPath := ExpandConstant('{tmp}\windowsdesktop-runtime-11-x64.exe');
-        if not Exec(InstallerPath, '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+        if (not ShellExec('', InstallerPath, '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)) or
+           ((ResultCode <> 0) and (ResultCode <> 3010)) then
         begin
           MsgBox('Failed to install Microsoft .NET 11 Desktop Runtime automatically. Please install it from https://dotnet.microsoft.com/download/dotnet/11.0.', mbError, MB_OK);
           Result := False;
@@ -139,3 +158,4 @@ begin
     end;
   end;
 end;
+#endif

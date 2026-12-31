@@ -130,6 +130,48 @@ public sealed class UpdateServiceTests
     }
 
     [Fact]
+    public void ParseRelease_PrefersCompactOnlineInstallerOverOfflineInstallerRegardlessOfOrder()
+    {
+        var dto = new GitHubReleaseDto
+        {
+            TagName = "v1.4.0",
+            Name = "RK84 Lighting v1.4.0",
+            Draft = false,
+            Prerelease = false,
+            HtmlUrl = "https://github.com/Cedrickylo/rk84-win-app/releases/tag/v1.4.0",
+            Body = "### Added\n- Offline installer option",
+            Assets = new List<GitHubAssetDto>
+            {
+                new()
+                {
+                    Name = "RK84Lighting-Setup-1.4.0-offline.exe",
+                    BrowserDownloadUrl = "https://example.test/RK84Lighting-Setup-1.4.0-offline.exe",
+                    Size = 62_000_000
+                },
+                new()
+                {
+                    Name = "RK84Lighting-Setup-1.4.0.exe",
+                    BrowserDownloadUrl = "https://example.test/RK84Lighting-Setup-1.4.0.exe",
+                    Size = 4_200_000
+                },
+                new()
+                {
+                    Name = "RK84Lighting-1.4.0-win-x64-portable.zip",
+                    BrowserDownloadUrl = "https://example.test/RK84Lighting-1.4.0-win-x64-portable.zip",
+                    Size = 6_800_000
+                }
+            }
+        };
+
+        var release = GitHubUpdateService.ParseRelease(dto);
+
+        Assert.NotNull(release);
+        Assert.Equal("RK84Lighting-Setup-1.4.0.exe", release!.InstallerAssetName);
+        Assert.Equal("https://example.test/RK84Lighting-Setup-1.4.0.exe", release.InstallerDownloadUrl);
+        Assert.Equal(4_200_000, release.InstallerSizeBytes);
+    }
+
+    [Fact]
     public async Task CheckForUpdateAsync_Handles304NotModifiedAndNetworkExceptionsGracefully()
     {
         var net = new StubConnectivityChecker { Online = true };

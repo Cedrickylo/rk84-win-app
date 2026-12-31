@@ -78,6 +78,8 @@ public partial class MainWindow : FluentWindow
             _postOpenGcTimer.Start();
         };
         SizeChanged += (_, _) => PositionNavPill(GetSelectedNavItem(), animate: false);
+        SidebarUpdateButton.IsVisibleChanged += (_, _) =>
+            Dispatcher.BeginInvoke(() => PositionNavPill(GetSelectedNavItem(), animate: false));
         SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
 
         SelectAndMountInitialSection(_currentSection);
@@ -385,6 +387,7 @@ public partial class MainWindow : FluentWindow
         {
             if (_updateDialog.WindowState == WindowState.Minimized)
                 _updateDialog.WindowState = WindowState.Normal;
+            PositionUpdateDialogRelativeToSidebarButton(_updateDialog);
             _updateDialog.Activate();
             return;
         }
@@ -393,6 +396,8 @@ public partial class MainWindow : FluentWindow
         {
             Owner = this
         };
+        PositionUpdateDialogRelativeToSidebarButton(dialog);
+
         dialog.Closed += (_, _) =>
         {
             if (ReferenceEquals(_updateDialog, dialog))
@@ -400,6 +405,84 @@ public partial class MainWindow : FluentWindow
         };
         _updateDialog = dialog;
         dialog.ShowDialog();
+    }
+
+    private void PositionUpdateDialogRelativeToSidebarButton(UpdateDialog dialog)
+    {
+        if (!IsLoaded || WindowState == WindowState.Minimized)
+        {
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            return;
+        }
+
+        try
+        {
+            // Ensure the sidebar Update button has an up-to-date layout pass when opened right after an update arrives
+            if (SidebarUpdateButton.Visibility == Visibility.Visible &&
+                (SidebarUpdateButton.ActualWidth <= 0 || SidebarUpdateButton.ActualHeight <= 0))
+            {
+                UpdateLayout();
+            }
+
+            FrameworkElement? anchor =
+                SidebarUpdateButton.IsVisible && SidebarUpdateButton.ActualWidth > 0 && SidebarUpdateButton.ActualHeight > 0
+                    ? SidebarUpdateButton
+                    : FooterNavList.IsVisible && FooterNavList.ActualWidth > 0 && FooterNavList.ActualHeight > 0
+                        ? FooterNavList
+                        : SidebarHost;
+
+            if (anchor is null || !anchor.IsLoaded || anchor.ActualWidth <= 0 || anchor.ActualHeight <= 0)
+            {
+                dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+                return;
+            }
+
+            var source = PresentationSource.FromVisual(this);
+            var transformFromDevice = source?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+
+            var anchorBottomRightPx = anchor.PointToScreen(new Point(anchor.ActualWidth, anchor.ActualHeight));
+            var anchorBottomRightDip = transformFromDevice.Transform(anchorBottomRightPx);
+
+            var dialogWidth = double.IsNaN(dialog.Width) || dialog.Width <= 0 ? 560.0 : dialog.Width;
+            var dialogHeight = double.IsNaN(dialog.Height) || dialog.Height <= 0 ? 520.0 : dialog.Height;
+
+            const double horizontalGap = 10.0;
+            const double screenMargin = 8.0;
+
+            var left = anchorBottomRightDip.X + horizontalGap;
+            var top = anchorBottomRightDip.Y - dialogHeight;
+
+            var ownerHwnd = new WindowInteropHelper(this).Handle;
+            Rect workAreaDip;
+            if (NativeWindowHelper.TryGetMonitorWorkAreaPixels(ownerHwnd, out var workPx))
+            {
+                var waTopLeft = transformFromDevice.Transform(new Point(workPx.Left, workPx.Top));
+                var waBottomRight = transformFromDevice.Transform(new Point(workPx.Right, workPx.Bottom));
+                workAreaDip = new Rect(waTopLeft, waBottomRight);
+            }
+            else
+            {
+                workAreaDip = SystemParameters.WorkArea;
+            }
+
+            if (left + dialogWidth > workAreaDip.Right - screenMargin)
+                left = Math.Max(workAreaDip.Left + screenMargin, workAreaDip.Right - dialogWidth - screenMargin);
+            if (left < workAreaDip.Left + screenMargin)
+                left = workAreaDip.Left + screenMargin;
+
+            if (top + dialogHeight > workAreaDip.Bottom - screenMargin)
+                top = workAreaDip.Bottom - dialogHeight - screenMargin;
+            if (top < workAreaDip.Top + screenMargin)
+                top = workAreaDip.Top + screenMargin;
+
+            dialog.WindowStartupLocation = WindowStartupLocation.Manual;
+            dialog.Left = Math.Round(left);
+            dialog.Top = Math.Round(top);
+        }
+        catch
+        {
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
     }
 
     protected override void OnClosed(EventArgs e)

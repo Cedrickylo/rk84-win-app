@@ -1,5 +1,8 @@
 param(
     [switch]$SelfContained,
+    [switch]$Offline,
+    [switch]$All,
+    [switch]$RefreshPrereq,
     [string]$Version
 )
 
@@ -73,14 +76,72 @@ if (-not $iscc) {
     throw "Inno Setup 6.6+ (ISCC.exe) not found. Install via: winget install JRSoftware.InnoSetup"
 }
 
-Write-Host "==> Building compact Windows 11 dark-mode installer..." -ForegroundColor Cyan
-$isccArgs = @("/DMyAppVersion=$Version", "$root\installer\RK84Lighting.iss")
-for ($attempt = 1; $attempt -le 2; $attempt++) {
-    & $iscc @isccArgs
-    if ($LASTEXITCODE -eq 0) { break }
-    if ($attempt -lt 2) { Start-Sleep -Milliseconds 700 }
+$buildOnline = $All -or (-not $Offline)
+$buildOffline = $All -or $Offline
+
+function Invoke-InnoBuild {
+    param(
+        [string]$IsccPath,
+        [string[]]$Arguments,
+        [string]$Label
+    )
+    Write-Host "==> Building $Label..." -ForegroundColor Cyan
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        & $IsccPath @Arguments
+        if ($LASTEXITCODE -eq 0) { return }
+        if ($attempt -lt 2) { Start-Sleep -Milliseconds 700 }
+    }
+    throw "Inno Setup compilation failed for $Label."
 }
-if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
+
+$issPath = Join-Path $root "installer\RK84Lighting.iss"
+
+if ($buildOnline) {
+    Invoke-InnoBuild -IsccPath $iscc -Label "compact online Windows 11 installer" -Arguments @(
+        "/DMyAppVersion=$Version",
+        $issPath
+    )
+}
+
+if ($buildOffline) {
+    $prereqDir = Join-Path $root "installer\prereqs"
+    if (-not (Test-Path $prereqDir)) {
+        New-Item -ItemType Directory -Path $prereqDir -Force | Out-Null
+    }
+    $prereqPath = Join-Path $prereqDir "windowsdesktop-runtime-11-x64.exe"
+    $prereqUrl = "https://aka.ms/dotnet/11.0/windowsdesktop-runtime-win-x64.exe"
+
+    if ($RefreshPrereq -or -not (Test-Path $prereqPath) -or ((Get-Item $prereqPath).Length -lt 10MB)) {
+        Write-Host "==> Downloading Microsoft .NET 11 Desktop Runtime (x64) prerequisite for offline installer..." -ForegroundColor Cyan
+        $tempPrereq = "$prereqPath.part"
+        if (Test-Path $tempPrereq) { Remove-Item $tempPrereq -Force }
+        try {
+            $prevProgress = $ProgressPreference
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -Uri $prereqUrl -OutFile $tempPrereq -UseBasicParsing
+            $ProgressPreference = $prevProgress
+            if (-not (Test-Path $tempPrereq) -or ((Get-Item $tempPrereq).Length -lt 10MB)) {
+                throw "Downloaded prerequisite file is unexpectedly small or missing."
+            }
+            Move-Item -Path $tempPrereq -Destination $prereqPath -Force
+        }
+        catch {
+            if (Test-Path $tempPrereq) { Remove-Item $tempPrereq -Force }
+            throw "Failed to download .NET 11 Desktop Runtime from '$prereqUrl': $($_.Exception.Message)"
+        }
+    }
+    else {
+        $cachedMb = [math]::Round((Get-Item $prereqPath).Length / 1MB, 2)
+        Write-Host "==> Using cached .NET 11 Desktop Runtime prerequisite ($cachedMb MB): $prereqPath" -ForegroundColor DarkCyan
+    }
+
+    Invoke-InnoBuild -IsccPath $iscc -Label "offline Windows 11 installer (bundled .NET 11 Desktop Runtime)" -Arguments @(
+        "/DMyAppVersion=$Version",
+        "/DBundleDotNetRuntime=1",
+        "/DPrereqInstallerPath=$prereqPath",
+        $issPath
+    )
+}
 
 $pubBytes = (Get-ChildItem $publishDir -Recurse -File | Measure-Object Length -Sum).Sum
 $pubCount = (Get-ChildItem $publishDir -Recurse -File).Count

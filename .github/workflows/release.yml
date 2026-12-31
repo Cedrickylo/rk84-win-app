@@ -164,11 +164,16 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = $env:RELEASE_VERSION
 
-          .\scripts\build-installer.ps1 -Version $version
+          .\scripts\build-installer.ps1 -Version $version -All -RefreshPrereq
 
           $installerPath = Join-Path 'dist' "RK84Lighting-Setup-$version.exe"
           if (-not (Test-Path $installerPath)) {
-            throw "Expected installer was not produced at '$installerPath'."
+            throw "Expected online installer was not produced at '$installerPath'."
+          }
+
+          $offlineInstallerPath = Join-Path 'dist' "RK84Lighting-Setup-$version-offline.exe"
+          if (-not (Test-Path $offlineInstallerPath)) {
+            throw "Expected offline installer was not produced at '$offlineInstallerPath'."
           }
 
           $portableZipPath = Join-Path 'dist' "RK84Lighting-$version-win-x64-portable.zip"
@@ -177,7 +182,7 @@ jobs:
           }
           Compress-Archive -Path 'publish\win-x64\*' -DestinationPath $portableZipPath -CompressionLevel Optimal
 
-          $assets = @($installerPath, $portableZipPath)
+          $assets = @($installerPath, $offlineInstallerPath, $portableZipPath)
           $checksumLines = foreach ($file in $assets) {
             $hash = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLowerInvariant()
             $name = Split-Path -Leaf $file
@@ -267,6 +272,7 @@ jobs:
           $title = "RK84 Lighting $tag"
           $assets = @(
             "dist/RK84Lighting-Setup-$version.exe",
+            "dist/RK84Lighting-Setup-$version-offline.exe",
             "dist/RK84Lighting-$version-win-x64-portable.zip",
             "dist/SHA256SUMS.txt"
           )

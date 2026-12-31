@@ -33,8 +33,36 @@ public static class NativeWindowHelper
     private const int DWMWCP_ROUND = 2;
 
     private const uint SPI_GETCONTACTVISUALIZATION = 0x2018;
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
 
     private const int SW_RESTORE = 9;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MARGINS
+    {
+        public int LeftWidth;
+        public int RightWidth;
+        public int TopHeight;
+        public int BottomHeight;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public NativeRect rcMonitor;
+        public NativeRect rcWork;
+        public uint dwFlags;
+    }
 
     // FEEDBACK_TYPE enum values (user32.dll SetWindowFeedbackSetting)
     private static readonly uint[] TouchFeedbackTypes =
@@ -55,11 +83,20 @@ public static class NativeWindowHelper
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);
+
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFO lpmi);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, out uint pvParam, uint fWinIni);
@@ -176,6 +213,42 @@ public static class NativeWindowHelper
             _                             => DWMSBT_NONE
         };
         DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref dwmBackdrop, sizeof(int));
+    }
+
+    /// <summary>
+    /// Extends the DWM glass frame across the entire client area so native Windows 11 backdrops
+    /// (Mica / Mica Alt / Acrylic) render cleanly behind transparent WPF content, including non-resizable dialogs.
+    /// </summary>
+    public static void ExtendGlassFrameIntoClientArea(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        var margins = new MARGINS
+        {
+            LeftWidth = -1,
+            RightWidth = -1,
+            TopHeight = -1,
+            BottomHeight = -1
+        };
+        DwmExtendFrameIntoClientArea(hwnd, ref margins);
+    }
+
+    /// <summary>
+    /// Returns the active monitor's working area (excluding taskbar) in physical screen pixels.
+    /// </summary>
+    public static bool TryGetMonitorWorkAreaPixels(IntPtr hwnd, out NativeRect workArea)
+    {
+        workArea = default;
+        if (hwnd == IntPtr.Zero) return false;
+
+        var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if (monitor == IntPtr.Zero) return false;
+
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        if (!GetMonitorInfoW(monitor, ref info))
+            return false;
+
+        workArea = info.rcWork;
+        return true;
     }
 
     public static void NativeRestore(IntPtr hwnd)

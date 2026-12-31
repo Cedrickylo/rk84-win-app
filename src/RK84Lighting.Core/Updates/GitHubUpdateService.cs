@@ -336,10 +336,16 @@ public sealed partial class GitHubUpdateService : IDisposable
         var cleanVersion = SemVerComparer.StripBuildMetadataAndPrefix(dto.TagName);
         var assets = dto.Assets ?? new List<GitHubAssetDto>();
 
-        var installer = assets.FirstOrDefault(a =>
+        var setupInstallers = assets.Where(a =>
             !string.IsNullOrWhiteSpace(a.Name) &&
             a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-            a.Name.Contains("Setup", StringComparison.OrdinalIgnoreCase));
+            a.Name.Contains("Setup", StringComparison.OrdinalIgnoreCase)).ToList();
+
+        // Prefer the compact online installer for in-app auto-updates when both online and offline installers exist
+        var installer = setupInstallers.FirstOrDefault(a =>
+            !a.Name!.Contains("offline", StringComparison.OrdinalIgnoreCase) &&
+            !a.Name.Contains("self-contained", StringComparison.OrdinalIgnoreCase))
+            ?? setupInstallers.FirstOrDefault();
 
         var portable = assets.FirstOrDefault(a =>
             !string.IsNullOrWhiteSpace(a.Name) &&
